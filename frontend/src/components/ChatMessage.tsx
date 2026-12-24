@@ -232,15 +232,8 @@ function ChatMessage({
 // Re-rendering rebuilds the markdown, which would drop focus from an open citation
 export default memo(ChatMessage);
 
-const MODE_LABELS: Record<string, string> = {
-  hybrid_rerank: "Hybrid + rerank",
-  hybrid: "Hybrid",
-  vector_only: "Vector only",
-};
-
 /** How long each search stage took. */
 function RetrievalTimes({ metrics: m }: { metrics: RetrievalMetrics }) {
-  const mode = m.mode || m.retrieval_mode || "hybrid_rerank";
   const format = (ms: number) => (ms < 1 ? "<1 ms" : `${Math.round(ms)} ms`);
   const stages: [string, number | null | undefined][] = [
     ["vector", m.vector_ms ?? m.vector_latency_ms],
@@ -250,7 +243,7 @@ function RetrievalTimes({ metrics: m }: { metrics: RetrievalMetrics }) {
   ];
   return (
     <p className="tabular-nums">
-      {MODE_LABELS[mode] ?? mode}, searched in {format(m.total_ms ?? m.total_retrieval_ms ?? 0)}
+      Searched in {format(m.total_ms ?? m.total_retrieval_ms ?? 0)}
       <span className="hidden sm:inline">
         {" ("}
         {stages

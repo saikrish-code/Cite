@@ -27,18 +27,6 @@ const STARTER_PROMPTS = [
   "What are the key numerical results?",
 ];
 
-const RETRIEVAL_MODES = [
-  {
-    value: "hybrid_rerank",
-    label: "Hybrid + rerank",
-    hint: "Keyword and meaning search, then the best matches are ranked again",
-  },
-  { value: "hybrid", label: "Hybrid", hint: "Keyword and meaning search combined" },
-  { value: "vector_only", label: "Vector only", hint: "Search by meaning only" },
-] as const;
-
-type RetrievalMode = (typeof RETRIEVAL_MODES)[number]["value"];
-
 let messageCounter = 0;
 function createMessageId(prefix: string): string {
   messageCounter += 1;
@@ -109,7 +97,6 @@ function Workspace() {
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [isStreaming, setIsStreaming] = useState(false);
-  const [retrievalMode, setRetrievalMode] = useState<RetrievalMode>("hybrid_rerank");
   const [activeCitation, setActiveCitation] = useState<Citation | null>(null);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [backendConnected, setBackendConnected] = useState<boolean | null>(null);
@@ -210,7 +197,7 @@ function Workspace() {
         query: queryText,
         document_id: selectedDocId,
         k: 4,
-        retrieval_mode: retrievalMode,
+        retrieval_mode: "hybrid_rerank",
       },
       {
         onToken: (tok) => {
@@ -323,34 +310,16 @@ function Workspace() {
       </div>
 
       <div className="flex h-full min-w-0 flex-1 flex-col">
-        <header className="flex h-14 shrink-0 items-center justify-between gap-4 px-4 md:px-6">
-          <div className="flex min-w-0 items-center gap-2">
-            <button
-              onClick={() => setMobileSidebarOpen(true)}
-              className="-ml-2 flex size-9 shrink-0 items-center justify-center rounded-lg text-soft transition-colors hover:bg-raised md:hidden"
-              aria-label="Open papers"
-            >
-              <Menu />
-            </button>
-            <label className="flex min-w-0 items-center gap-2 text-[13px] text-muted">
-              <span className="hidden sm:inline">Search method</span>
-              <select
-                value={retrievalMode}
-                onChange={(e) => setRetrievalMode(e.target.value as RetrievalMode)}
-                aria-label="Search method"
-                title={RETRIEVAL_MODES.find((m) => m.value === retrievalMode)?.hint}
-                className="h-9 min-w-0 rounded-lg border border-line bg-card px-2 text-ink transition-colors hover:bg-raised"
-              >
-                {RETRIEVAL_MODES.map((mode) => (
-                  <option key={mode.value} value={mode.value}>
-                    {mode.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
+        <header className="flex h-14 shrink-0 items-center gap-4 px-4 md:px-6">
+          <button
+            onClick={() => setMobileSidebarOpen(true)}
+            className="-ml-2 flex size-9 shrink-0 items-center justify-center rounded-lg text-soft transition-colors hover:bg-raised md:hidden"
+            aria-label="Open papers"
+          >
+            <Menu />
+          </button>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             {backendConnected !== true && (
               <span role="status" className="text-[13px] text-muted">
                 {backendConnected === false ? "Offline" : "Connecting"}
