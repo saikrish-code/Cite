@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect } from "react";
-import { X, FileText, Bookmark, Sparkles, BookOpen } from "lucide-react";
+import React, { useEffect, useRef } from "react";
+import { X } from "lucide-react";
 import { Citation } from "@/lib/api";
 
 interface CitationDrawerProps {
@@ -13,132 +13,89 @@ export default function CitationDrawer({
   citation,
   onClose,
 }: CitationDrawerProps) {
-  // Listen for Escape key to close
+  const closeRef = useRef<HTMLButtonElement>(null);
+
+  // Escape closes the panel; focus returns to the citation that opened it
   useEffect(() => {
+    if (!citation) return;
+    const opener = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      opener?.focus();
+    };
+  }, [citation, onClose]);
 
   if (!citation) return null;
 
-  const { source_id: sourceId, filename, page, score } = citation;
+  const { source_id: sourceId, filename, page, score, snippet } = citation;
   const scorePercent = Math.min(100, Math.max(0, Math.round(score * 100)));
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end pointer-events-none">
-      {/* Dimmed backdrop */}
+    <div className="fixed inset-0 z-50 flex justify-end">
       <div
         onClick={onClose}
-        className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity pointer-events-auto"
+        className="absolute inset-0 animate-fade bg-ink/20"
         aria-hidden="true"
       />
 
-      {/* Slide-in panel */}
-      <div className="relative w-full max-w-md h-full bg-slate-900 border-l border-slate-800 shadow-2xl flex flex-col pointer-events-auto z-10 animate-in slide-in-from-right duration-250">
-        {/* Header */}
-        <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-900/90 backdrop-blur-md">
-          <div className="flex items-center gap-2">
-            <span className="flex items-center justify-center h-6 w-6 rounded-md bg-indigo-600/30 text-indigo-300 font-mono text-xs font-bold border border-indigo-500/40">
-              [{sourceId}]
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="citation-title"
+        className="relative flex h-full w-full max-w-lg animate-slide flex-col border-l border-line bg-raised"
+      >
+        <div className="flex h-14 shrink-0 items-center justify-between gap-4 pl-6 pr-4">
+          <h2 id="citation-title" className="flex items-center gap-2 text-sm font-medium">
+            <span className="rounded-sm bg-mark px-1 font-mono text-xs leading-5">
+              {sourceId}
             </span>
-            <h3 className="font-semibold text-sm text-slate-100">
-              Cited Source Evidence
-            </h3>
-          </div>
+            Cited passage
+          </h2>
           <button
+            ref={closeRef}
             onClick={onClose}
-            className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-slate-100 transition-colors"
-            title="Close panel"
-            aria-label="Close panel"
+            className="flex size-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-line hover:text-ink"
+            aria-label="Close"
           >
-            <X className="h-4 w-4" />
+            <X />
           </button>
         </div>
 
-        {/* Panel Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {/* Document metadata card */}
-          <div className="bg-slate-800/50 border border-slate-700/60 rounded-xl p-4 space-y-3">
-            <div className="flex items-start gap-3">
-              <div className="p-2 rounded-lg bg-indigo-950/60 text-indigo-400 border border-indigo-800/40 shrink-0">
-                <FileText className="h-5 w-5" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-medium text-slate-400 uppercase tracking-wider">
-                  Source Document
-                </div>
-                <div className="font-medium text-sm text-slate-100 truncate mt-0.5" title={filename}>
-                  {filename}
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-slate-700/50 text-xs">
-              <div className="flex items-center gap-2 text-slate-300">
-                <BookOpen className="h-4 w-4 text-indigo-400" />
-                <span>
-                  Page <strong className="text-slate-100 font-mono">{page}</strong>
-                </span>
-              </div>
-              <div className="flex items-center gap-2 text-slate-300">
-                <Sparkles className="h-4 w-4 text-emerald-400" />
-                <span>
-                  Relevance: <strong className="text-slate-100 font-mono">{scorePercent < 1 ? "<1" : scorePercent}%</strong>
-                </span>
-              </div>
-            </div>
-
-            {/* Relevance meter */}
-            <div className="space-y-1 pt-1">
-              <div className="w-full bg-slate-700/60 h-1.5 rounded-full overflow-hidden">
-                <div
-                  className="bg-gradient-to-r from-indigo-500 to-emerald-400 h-full rounded-full transition-all duration-300"
-                  style={{ width: `${scorePercent}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Snippet passage */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span className="font-medium uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                <Bookmark className="h-3.5 w-3.5 text-indigo-400" />
-                Retrieved Context Snippet
-              </span>
-            </div>
-
-            <div className="relative p-4 rounded-xl bg-slate-950/80 border border-slate-800 text-slate-200 text-xs leading-relaxed font-sans shadow-inner">
-              <div className="absolute top-2 left-2 text-slate-700 select-none text-2xl font-serif leading-none">
-                “
-              </div>
-              <p className="pl-4 pt-1 whitespace-pre-wrap selection:bg-indigo-500/40">
-                {citation.snippet}
-              </p>
-            </div>
-          </div>
-
-          {/* Provenance note */}
-          <div className="p-3 bg-indigo-950/20 border border-indigo-900/30 rounded-lg text-[11px] text-indigo-300/80 flex items-start gap-2 leading-relaxed">
-            <Sparkles className="h-4 w-4 text-indigo-400 shrink-0 mt-0.5" />
-            <p>
-              This passage was retrieved directly from the indexed document and supplied to the model as grounding context for citation <strong>[{citation.source_id}]</strong>.
+        <div className="flex-1 overflow-y-auto px-4 pb-6 sm:px-6">
+          {/* The page the passage came from */}
+          <article className="flex min-h-96 flex-col rounded-sm bg-card px-6 pb-6 pt-8 shadow-[0_1px_2px_rgba(0,0,0,0.05),0_8px_24px_rgba(0,0,0,0.06)] sm:px-10 sm:pt-10">
+            <p className="mb-6 break-words border-b border-line pb-4 text-xs text-muted">
+              {filename}
             </p>
-          </div>
-        </div>
+            <p className="flex-1 whitespace-pre-wrap break-words font-serif text-[17px] leading-7">
+              <span className="highlight">{snippet.trim()}</span>
+            </p>
+            <p className="mt-8 text-center font-serif text-sm tabular-nums text-muted">
+              {page}
+            </p>
+          </article>
 
-        {/* Footer */}
-        <div className="p-3 border-t border-slate-800 bg-slate-900/60 flex items-center justify-between text-xs text-slate-400">
-          <span className="font-mono text-[11px]">ID: src-{citation.source_id}</span>
-          <button
-            onClick={onClose}
-            className="px-3 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium transition-colors"
-          >
-            Dismiss
-          </button>
+          <dl className="mt-6 grid grid-cols-2 gap-4 text-sm">
+            <div>
+              <dt className="text-xs text-muted">Page</dt>
+              <dd className="mt-1 tabular-nums">{page}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted">Match with your question</dt>
+              <dd className="mt-1 tabular-nums">
+                {scorePercent < 1 ? "<1" : scorePercent}%
+              </dd>
+            </div>
+          </dl>
+          <p className="mt-6 text-[13px] leading-5 text-muted">
+            An excerpt of the passage the model was given for citation {sourceId}. Check that
+            it supports the answer.
+          </p>
         </div>
       </div>
     </div>

@@ -1,18 +1,9 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { memo, useState, useEffect } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import {
-  Bot,
-  User,
-  Copy,
-  Check,
-  AlertTriangle,
-  Sparkles,
-  ExternalLink,
-  Zap,
-} from "lucide-react";
+import { Check, CircleAlert, Copy } from "lucide-react";
 import { Citation, RetrievalMetrics } from "@/lib/api";
 
 export interface Message {
@@ -69,7 +60,7 @@ function useSmoothStreaming(content: string, isStreaming: boolean, speedMs: numb
   return isStreaming ? displayedContent : content;
 }
 
-export default function ChatMessage({
+function ChatMessage({
   message,
   onSelectCitation,
 }: ChatMessageProps) {
@@ -91,7 +82,7 @@ export default function ChatMessage({
   const getCitation = (id: number): Citation | undefined =>
     message.citations?.find((c) => c.source_id === id);
 
-  // Custom text renderer to transform [1], [2] into interactive citation chips
+  // Custom text renderer to transform [1], [2] into highlighted citations
   const renderTextWithCitations = (text: string) => {
     const parts: React.ReactNode[] = [];
     // Matches [1], [1, 2] and the full-width form some models write: 【1†source】
@@ -110,8 +101,8 @@ export default function ChatMessage({
         // Sources arrive when the answer ends; until then there is nothing to open
         if (!citation) {
           parts.push(
-            <span key={key} className="mx-0.5 text-[11px] font-mono text-slate-400">
-              [{sourceId}]
+            <span key={key} className="mx-0.5 font-mono text-xs text-muted">
+              {sourceId}
             </span>
           );
           continue;
@@ -122,11 +113,11 @@ export default function ChatMessage({
             key={key}
             type="button"
             onClick={() => onSelectCitation(citation)}
-            title={`Source: ${citation.filename} (Page ${citation.page})`}
-            className="inline-flex items-center justify-center align-baseline mx-0.5 px-1.5 py-0.5 text-[11px] font-mono font-semibold rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 hover:bg-indigo-500/35 hover:text-indigo-200 transition-colors cursor-pointer shadow-2xs group"
+            title={`${citation.filename}, page ${citation.page}`}
+            aria-label={`Open citation ${sourceId}`}
+            className="mx-0.5 inline-block min-w-5 rounded-sm bg-mark px-1 text-center align-baseline font-mono text-xs font-medium leading-5 transition-colors hover:bg-ink hover:text-page"
           >
-            <span>[{sourceId}]</span>
-            <ExternalLink className="h-2.5 w-2.5 ml-0.5 opacity-60 group-hover:opacity-100" />
+            {sourceId}
           </button>
         );
       }
@@ -141,206 +132,133 @@ export default function ChatMessage({
       typeof child === "string" ? renderTextWithCitations(child) : child
     );
 
-  return (
-    <div
-      className={`py-5 px-4 md:px-6 transition-colors ${
-        isAssistant
-          ? "bg-slate-900/40 border-y border-slate-800/40"
-          : "bg-transparent"
-      }`}
-    >
-      <div className="max-w-3xl mx-auto flex items-start gap-3.5 md:gap-4">
-        {/* Avatar */}
-        <div
-          className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 shadow-sm ${
-            isAssistant
-              ? "bg-indigo-600/20 text-indigo-400 border border-indigo-500/30"
-              : "bg-slate-700/50 text-slate-300 border border-slate-600/50"
-          }`}
-        >
-          {isAssistant ? <Bot className="h-4 w-4" /> : <User className="h-4 w-4" />}
-        </div>
-
-        {/* Content */}
-        <div className="flex-1 min-w-0 space-y-2">
-          {/* Header */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-200">
-                {isAssistant ? "CiteRAG Assistant" : "You"}
-              </span>
-              <span className="text-[11px] text-slate-400">
-                {message.createdAt}
-              </span>
-            </div>
-
-            {isAssistant && message.content && (
-              <button
-                onClick={handleCopy}
-                className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors text-xs flex items-center gap-1"
-                title="Copy answer"
-              >
-                {copied ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    <span className="text-[11px] text-emerald-400">Copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5" />
-                    <span className="text-[11px]">Copy</span>
-                  </>
-                )}
-              </button>
-            )}
-          </div>
-
-          {/* Error display */}
-          {message.error && (
-            <div className="p-3 rounded-lg bg-red-950/60 border border-red-800/60 text-xs text-red-300 flex items-start gap-2">
-              <AlertTriangle className="h-4 w-4 text-red-400 shrink-0 mt-0.5" />
-              <span>{message.error}</span>
-            </div>
-          )}
-
-          {/* Insufficient context banner */}
-          {isAssistant && message.contextFound === false && !message.isStreaming && (
-            <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-800/50 text-xs text-amber-300 flex items-center gap-2">
-              <AlertTriangle className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-              <span>
-                Your documents don&apos;t contain enough information to answer this.
-              </span>
-            </div>
-          )}
-
-          {/* Message Text / Markdown */}
-          <div className="text-sm prose-academic leading-relaxed break-words">
-            {isAssistant ? (
-              <>
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  components={{
-                    // Citation markers can appear in any of these elements
-                    p: ({ children }) => <p>{withCitations(children)}</p>,
-                    li: ({ children }) => <li>{withCitations(children)}</li>,
-                    td: ({ children }) => <td>{withCitations(children)}</td>,
-                    strong: ({ children }) => (
-                      <strong>{withCitations(children)}</strong>
-                    ),
-                    em: ({ children }) => <em>{withCitations(children)}</em>,
-                  }}
-                >
-                  {displayedContent}
-                </ReactMarkdown>
-
-                {/* Blinking streaming cursor */}
-                {message.isStreaming && (
-                  <span className="inline-block w-2 h-4 ml-1 bg-indigo-400 rounded-xs animate-cursor align-middle" />
-                )}
-              </>
-            ) : (
-              <p className="text-slate-100 whitespace-pre-wrap">{message.content}</p>
-            )}
-          </div>
-
-          {/* Citation chips footer for assistant */}
-          {isAssistant && message.citations && message.citations.length > 0 && (
-            <div className="pt-3 mt-2 border-t border-slate-800/80">
-              <div className="text-[11px] font-medium text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                <Sparkles className="h-3 w-3 text-indigo-400" />
-                Verified Sources ({message.citations.length})
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {message.citations.map((c) => (
-                  <button
-                    key={c.source_id}
-                    onClick={() => onSelectCitation(c)}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800/80 hover:bg-slate-800 text-slate-200 border border-slate-700/70 hover:border-indigo-500/40 text-xs transition-all shadow-xs group"
-                  >
-                    <span className="font-mono text-indigo-300 font-semibold text-[11px]">
-                      [{c.source_id}]
-                    </span>
-                    <span className="truncate max-w-[140px] text-slate-300 group-hover:text-slate-100">
-                      {c.filename}
-                    </span>
-                    <span className="text-[10px] text-slate-400 bg-slate-700/60 px-1 py-0.2 rounded font-mono">
-                      p.{c.page}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Retrieval stage latency benchmarking badge for assistant */}
-          {isAssistant && message.retrievalMetrics && (() => {
-            const m = message.retrievalMetrics;
-            const modeStr = (m.mode || m.retrieval_mode || "hybrid_rerank").replace(/_/g, " + ");
-            const totalMs = m.total_ms ?? m.total_retrieval_ms ?? 0;
-            const vectorMs = m.vector_ms ?? m.vector_latency_ms ?? 0;
-            const bm25Ms = m.bm25_ms ?? m.bm25_latency_ms;
-            const rrfMs = m.rrf_ms ?? m.rrf_latency_ms;
-            const rerankMs = m.rerank_ms ?? m.rerank_latency_ms;
-
-            return (
-              <div className="mt-2.5 pt-2 border-t border-slate-800/60 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-                <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-indigo-950/70 border border-indigo-800/50 text-indigo-300 font-mono text-[10px]">
-                  <Zap className="h-3 w-3 text-indigo-400" />
-                  <span className="font-semibold uppercase tracking-wider">
-                    {modeStr}
-                  </span>
-                  <span className="text-slate-500">|</span>
-                  <span className="text-slate-200">
-                    {totalMs.toFixed(1)}ms total
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] text-slate-400">
-                  <span>
-                    Vector:{" "}
-                    <strong className="text-slate-200">
-                      {vectorMs.toFixed(1)}ms
-                    </strong>
-                  </span>
-                  {bm25Ms != null && (
-                    <>
-                      <span className="text-slate-600">•</span>
-                      <span>
-                        BM25:{" "}
-                        <strong className="text-slate-200">
-                          {bm25Ms.toFixed(1)}ms
-                        </strong>
-                      </span>
-                    </>
-                  )}
-                  {rrfMs != null && (
-                    <>
-                      <span className="text-slate-600">•</span>
-                      <span>
-                        RRF:{" "}
-                        <strong className="text-slate-200">
-                          {rrfMs.toFixed(1)}ms
-                        </strong>
-                      </span>
-                    </>
-                  )}
-                  {rerankMs != null && (
-                    <>
-                      <span className="text-slate-600">•</span>
-                      <span>
-                        Reranker:{" "}
-                        <strong className="text-emerald-400">
-                          {rerankMs.toFixed(1)}ms
-                        </strong>
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
-        </div>
+  if (!isAssistant) {
+    return (
+      <div className="mx-auto w-full max-w-3xl px-4 pt-10 md:px-6">
+        <p className="mb-2 text-xs tabular-nums text-muted">You, {message.createdAt}</p>
+        <p className="whitespace-pre-wrap break-words font-serif text-2xl leading-8">
+          {message.content}
+        </p>
       </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-3xl space-y-6 px-4 pb-10 pt-4 md:px-6">
+      {message.error && (
+        <p
+          role="alert"
+          className="flex items-start gap-2 rounded-lg bg-bad-soft p-3 text-sm text-bad"
+        >
+          <CircleAlert className="mt-0.5" />
+          <span className="min-w-0 break-words">{message.error}</span>
+        </p>
+      )}
+
+      {message.contextFound === false && !message.isStreaming && (
+        <p className="border-l-2 border-line-strong pl-4 text-sm text-soft">
+          Your papers don&apos;t contain enough information to answer this
+        </p>
+      )}
+
+      <div className="answer">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={{
+            // Citation markers can appear in any of these elements
+            p: ({ children }) => <p>{withCitations(children)}</p>,
+            li: ({ children }) => <li>{withCitations(children)}</li>,
+            td: ({ children }) => <td>{withCitations(children)}</td>,
+            strong: ({ children }) => <strong>{withCitations(children)}</strong>,
+            em: ({ children }) => <em>{withCitations(children)}</em>,
+            table: ({ children }) => (
+              <div className="table-scroll">
+                <table>{children}</table>
+              </div>
+            ),
+          }}
+        >
+          {displayedContent}
+        </ReactMarkdown>
+        {message.isStreaming && !displayedContent && (
+          <p role="status" className="text-muted">
+            Reading your papers
+          </p>
+        )}
+      </div>
+
+      {message.citations && message.citations.length > 0 && (
+        <section aria-label="Sources">
+          <h3 className="mb-2 text-[13px] text-muted">Sources</h3>
+          <ul className="border-t border-line">
+            {message.citations.map((c) => (
+              <li key={c.source_id} className="border-b border-line">
+                <button
+                  onClick={() => onSelectCitation(c)}
+                  className="flex h-10 w-full items-center gap-3 text-left text-sm transition-colors hover:bg-raised"
+                >
+                  <span className="min-w-5 rounded-sm bg-mark px-1 text-center font-mono text-xs leading-5">
+                    {c.source_id}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{c.filename}</span>
+                  <span className="shrink-0 pr-2 tabular-nums text-muted">Page {c.page}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {!message.isStreaming && message.content && (
+        <div className="flex items-start justify-between gap-4 text-xs leading-5 text-muted">
+          {message.retrievalMetrics ? (
+            <RetrievalTimes metrics={message.retrievalMetrics} />
+          ) : (
+            <span />
+          )}
+          <button
+            onClick={handleCopy}
+            className="-my-1.5 flex h-8 shrink-0 items-center gap-2 rounded-lg px-2 transition-colors hover:bg-raised hover:text-ink"
+          >
+            {copied ? <Check /> : <Copy />}
+            {copied ? "Copied" : "Copy"}
+          </button>
+        </div>
+      )}
     </div>
+  );
+}
+
+// Re-rendering rebuilds the markdown, which would drop focus from an open citation
+export default memo(ChatMessage);
+
+const MODE_LABELS: Record<string, string> = {
+  hybrid_rerank: "Hybrid + rerank",
+  hybrid: "Hybrid",
+  vector_only: "Vector only",
+};
+
+/** How long each search stage took. */
+function RetrievalTimes({ metrics: m }: { metrics: RetrievalMetrics }) {
+  const mode = m.mode || m.retrieval_mode || "hybrid_rerank";
+  const format = (ms: number) => (ms < 1 ? "<1 ms" : `${Math.round(ms)} ms`);
+  const stages: [string, number | null | undefined][] = [
+    ["vector", m.vector_ms ?? m.vector_latency_ms],
+    ["BM25", m.bm25_ms ?? m.bm25_latency_ms],
+    ["merge", m.rrf_ms ?? m.rrf_latency_ms],
+    ["rerank", m.rerank_ms ?? m.rerank_latency_ms],
+  ];
+  return (
+    <p className="tabular-nums">
+      {MODE_LABELS[mode] ?? mode}, searched in {format(m.total_ms ?? m.total_retrieval_ms ?? 0)}
+      <span className="hidden sm:inline">
+        {" ("}
+        {stages
+          .filter((s): s is [string, number] => s[1] != null)
+          .map(([name, ms]) => `${name} ${format(ms)}`)
+          .join(", ")}
+        {")"}
+      </span>
+    </p>
   );
 }
