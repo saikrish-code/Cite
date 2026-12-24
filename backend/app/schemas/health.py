@@ -1,6 +1,6 @@
 """Health check response schemas."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -16,7 +16,11 @@ class HealthResponse(BaseModel):
         ..., description="Current environment (e.g. development, production)"
     )
     version: str = Field(..., description="Semantic application version")
+    llm_provider: str = Field(default="mock", description="Selected LLM provider")
+    llm_ready: bool = Field(
+        default=True, description="False if the provider's API key is missing"
+    )
     timestamp: datetime = Field(
-        default_factory=datetime.utcnow,
+        default_factory=lambda: datetime.now(UTC),
         description="UTC timestamp of the health check evaluation",
     )

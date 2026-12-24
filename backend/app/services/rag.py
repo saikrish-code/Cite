@@ -16,11 +16,11 @@ import re
 from collections.abc import AsyncIterator
 from typing import Any
 
-from app.schemas.chat import Citation, RAGResponse, RetrievalMetrics, ChatHistoryEntry
+from app.schemas.chat import ChatHistoryEntry, Citation, RAGResponse, RetrievalMetrics
 from app.schemas.document import VectorSearchResult
 from app.services.hybrid_retriever import HybridRetriever
 from app.services.intent import IntentCategory, IntentClassifier
-from app.services.llm import BaseLLMClient, get_llm_client
+from app.services.llm import BaseLLMClient, describe_llm_error, get_llm_client
 from app.services.vector_store import BaseVectorStore, ChromaVectorStore
 
 logger = logging.getLogger(__name__)
@@ -42,6 +42,19 @@ UNKNOWN_PHRASES = (
     "not provided in the context",
     "cannot answer based on the provided context",
 )
+
+EMPTY_ANSWER_ERROR = (
+    "The model returned an empty answer. Try again, or raise LLM_MAX_TOKENS."
+)
+
+# Matches [1], [1, 2] and the full-width form some models write: 【1†source】
+CITATION_PATTERN = re.compile(r"\[(\d+(?:\s*,\s*\d+)*)\]|【(\d+)[^】]*】")
+
+
+def _is_unknown_answer(answer: str) -> bool:
+    """Detect a refusal, treating curly apostrophes like straight ones."""
+    normalized = answer.lower().replace("\u2019", "'")
+    return any(phrase in normalized for phrase in UNKNOWN_PHRASES)
 
 
 class RAGService:
@@ -120,7 +133,11 @@ class RAGService:
         Returns:
             list[Citation]: Resolved structured citations.
         """
-        cited_indices = [int(match) for match in re.findall(r"\[(\d+)\]", raw_answer)]
+        cited_indices = [
+            int(number)
+            for match in CITATION_PATTERN.finditer(raw_answer)
+            for number in (match.group(1) or match.group(2)).split(",")
+        ]
         # Preserve first occurrence order
         unique_indices: list[int] = list(dict.fromkeys(cited_indices))
 
@@ -237,7 +254,7 @@ class RAGService:
             system_prompt=self.system_prompt,
         ).strip()
 
-        is_unknown = any(phrase in raw_answer.lower() for phrase in UNKNOWN_PHRASES)
+        is_unknown = _is_unknown_answer(raw_answer)
         if is_unknown:
             return RAGResponse(
                 query=cleaned_query,
@@ -338,7 +355,7 @@ class RAGService:
             )
         ).strip()
 
-        is_unknown = any(phrase in raw_answer.lower() for phrase in UNKNOWN_PHRASES)
+        is_unknown = _is_unknown_answer(raw_answer)
         if is_unknown:
             return RAGResponse(
                 query=cleaned_query,
@@ -417,13 +434,13 @@ class RAGService:
                     yield {"event": "token", "data": {"token": token}}
             except Exception as exc:
                 logger.exception("Error during LLM conversational streaming for query: %s", cleaned_query)
-                yield {"event": "error", "data": {"detail": str(exc)}}
+                yield {"event": "error", "data": {"detail": describe_llm_error(exc)}}
                 return
-            
+
             yield {"event": "citations", "data": {"citations": [], "context_found": True}}
             yield {"event": "done", "data": {"query": cleaned_query, "answer": accumulated_answer}}
             return
-            
+
         elif intent == IntentCategory.AMBIGUOUS:
             answer = "I can help with that. Do you want me to explain it using the information from the indexed research papers?"
             yield {"event": "token", "data": {"token": answer}}
@@ -472,14 +489,16 @@ class RAGService:
                 yield {"event": "token", "data": {"token": token}}
         except Exception as exc:
             logger.exception("Error during LLM streaming for query: %s", cleaned_query)
-            yield {"event": "error", "data": {"detail": str(exc)}}
+            yield {"event": "error", "data": {"detail": describe_llm_error(exc)}}
             return
 
         # Post-stream: parse citations from full answer
         accumulated_answer = accumulated_answer.strip()
-        is_unknown = any(
-            phrase in accumulated_answer.lower() for phrase in UNKNOWN_PHRASES
-        )
+        if not accumulated_answer:
+            yield {"event": "error", "data": {"detail": EMPTY_ANSWER_ERROR}}
+            return
+
+        is_unknown = _is_unknown_answer(accumulated_answer)
 
         if is_unknown:
             citations: list[Citation] = []

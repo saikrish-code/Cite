@@ -24,20 +24,8 @@ export default function CitationDrawer({
 
   if (!citation) return null;
 
-  const sourceId =
-    citation.source_id ??
-    (citation as unknown as { citation_id?: number }).citation_id ??
-    1;
-  const filename =
-    citation.filename ||
-    (citation as unknown as { document_name?: string }).document_name ||
-    "Document";
-  const page =
-    citation.page ??
-    (citation as unknown as { page_number?: number }).page_number ??
-    1;
-  const rawScore = citation.score ?? 0.9;
-  const scorePercent = Math.min(100, Math.max(0, Math.round(rawScore * 100)));
+  const { source_id: sourceId, filename, page, score } = citation;
+  const scorePercent = Math.min(100, Math.max(0, Math.round(score * 100)));
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end pointer-events-none">
@@ -98,7 +86,7 @@ export default function CitationDrawer({
               <div className="flex items-center gap-2 text-slate-300">
                 <Sparkles className="h-4 w-4 text-emerald-400" />
                 <span>
-                  Similarity: <strong className="text-slate-100 font-mono">{scorePercent}%</strong>
+                  Relevance: <strong className="text-slate-100 font-mono">{scorePercent < 1 ? "<1" : scorePercent}%</strong>
                 </span>
               </div>
             </div>

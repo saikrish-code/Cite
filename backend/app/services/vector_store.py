@@ -9,6 +9,7 @@ and document-level deletion.
 from __future__ import annotations
 
 import logging
+import threading
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -20,6 +21,20 @@ from app.services.embeddings import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Chroma is not safe to open twice at once, so each storage path gets one client
+_persistent_clients: dict[str, Any] = {}
+_clients_lock = threading.Lock()
+
+
+def _get_persistent_client(path: str) -> Any:
+    """Return the shared persistent Chroma client for a storage path."""
+    import chromadb
+
+    with _clients_lock:
+        if path not in _persistent_clients:
+            _persistent_clients[path] = chromadb.PersistentClient(path=path)
+        return _persistent_clients[path]
 
 
 class BaseVectorStore(ABC):
@@ -132,7 +147,7 @@ class ChromaVectorStore(BaseVectorStore):
             self._client = chromadb.EphemeralClient()
         else:
             storage_path = persist_directory or settings.CHROMA_PERSIST_DIRECTORY
-            self._client = chromadb.PersistentClient(path=storage_path)
+            self._client = _get_persistent_client(storage_path)
 
         self.collection = self._client.get_or_create_collection(
             name=self.collection_name,
@@ -369,7 +384,7 @@ class ChromaVectorStore(BaseVectorStore):
         metas = data.get("metadatas") or []
 
         results: list[VectorSearchResult] = []
-        for chunk_id, text, meta in zip(ids, docs, metas):
+        for chunk_id, text, meta in zip(ids, docs, metas, strict=True):
             meta_dict = dict(meta or {})
             chunk_meta = VectorChunkMetadata(
                 document_id=str(meta_dict.get("document_id", "")),

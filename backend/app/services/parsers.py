@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import io
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -50,7 +51,16 @@ class PDFParser(BaseParser):
         """
         import pymupdf
 
-        doc = pymupdf.open(stream=file_bytes, filetype="pdf")
+        try:
+            doc = pymupdf.open(stream=file_bytes, filetype="pdf")
+        except Exception as exc:
+            raise ValueError(
+                f"'{filename}' could not be opened. The file is damaged or is not a real PDF."
+            ) from exc
+
+        if doc.needs_pass:
+            doc.close()
+            raise ValueError(f"PDF '{filename}' is password-protected.")
 
         if doc.page_count == 0:
             doc.close()
@@ -97,25 +107,46 @@ class DOCXParser(BaseParser):
         """
         import docx
         from docx.oxml.ns import qn
+        from docx.table import Table
 
-        doc = docx.Document(io.BytesIO(file_bytes))
+        try:
+            doc = docx.Document(io.BytesIO(file_bytes))
+        except Exception as exc:
+            raise ValueError(
+                f"'{filename}' could not be opened. The file is damaged or is not a real DOCX."
+            ) from exc
 
         current_page = 1
         page_texts: dict[int, list[str]] = {1: []}
 
-        for paragraph in doc.paragraphs:
+        # Word marks a manual break twice: once explicitly, then as rendered
+        after_manual_break = False
+
+        for block in doc.iter_inner_content():
+            if isinstance(block, Table):
+                for row in block.rows:
+                    # Merged cells repeat, so keep each cell once
+                    cells = dict.fromkeys(cell.text.strip() for cell in row.cells)
+                    page_texts[current_page].append(" | ".join(filter(None, cells)))
+                after_manual_break = False
+                continue
+
+            paragraph = block
             # Check for page breaks in the XML runs
             for run in paragraph.runs:
-                if run._element.xml.find(qn("w:lastRenderedPageBreak")) != -1:
-                    current_page += 1
-                    if current_page not in page_texts:
-                        page_texts[current_page] = []
+                if run._element.find(qn("w:lastRenderedPageBreak")) is not None:
+                    if not after_manual_break:
+                        current_page += 1
+                        page_texts.setdefault(current_page, [])
+                    after_manual_break = False
+                if run.text.strip():
+                    after_manual_break = False
                 # Also check for explicit break elements in the run
                 for br in run._element.findall(qn("w:br")):
                     if br.get(qn("w:type")) == "page":
                         current_page += 1
-                        if current_page not in page_texts:
-                            page_texts[current_page] = []
+                        page_texts.setdefault(current_page, [])
+                        after_manual_break = True
 
             if current_page not in page_texts:
                 page_texts[current_page] = []
@@ -160,7 +191,10 @@ class TXTParser(BaseParser):
         Raises:
             ValueError: If the text file is empty.
         """
-        text = file_bytes.decode("utf-8", errors="replace")
+        # Windows editors may save as UTF-16 or prepend a UTF-8 byte order mark
+        is_utf16 = file_bytes.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+        encoding = "utf-16" if is_utf16 else "utf-8-sig"
+        text = file_bytes.decode(encoding, errors="replace")
 
         if not text.strip():
             raise ValueError(f"Text file '{filename}' is empty.")

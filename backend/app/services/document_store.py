@@ -11,8 +11,7 @@ import logging
 import threading
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Any
+from datetime import UTC, datetime
 
 from app.schemas.chat import ChatHistoryEntry, Citation
 
@@ -29,7 +28,7 @@ class DocumentRecord:
     status: str = "processing"  # "processing" | "ready" | "failed"
     chunk_count: int = 0
     error_message: str | None = None
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 class InMemoryDocumentStore:

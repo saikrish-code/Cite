@@ -11,8 +11,7 @@ Verifies:
 
 from __future__ import annotations
 
-import io
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient

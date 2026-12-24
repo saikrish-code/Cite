@@ -1,6 +1,5 @@
 """Unit and integration tests for HybridRetriever, stage toggling, latency profiling, and tenant isolation."""
 
-from unittest.mock import MagicMock
 
 import pytest
 

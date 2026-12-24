@@ -1,5 +1,3 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:15-alpine
@@ -18,9 +16,9 @@ services:
       retries: 5
 
   chroma:
-    image: chromadb/chroma:latest
+    image: chromadb/chroma:1.5.9
     volumes:
-      - chroma_data:/chroma/chroma/
+      - chroma_data:/data
     ports:
       - "8001:8000"
     environment:
@@ -37,10 +35,18 @@ services:
       - CHROMA_SERVER_PORT=8000
       - ENVIRONMENT=production
       - DEBUG=False
-      - LLM_PROVIDER=openai
-      - OPENAI_API_KEY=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
-      - OPENAI_BASE_URL=https://api.groq.com/openai/v1
-      - OPENAI_MODEL=openai/gpt-oss-120b
+      # Secrets come from the .env file next to this one. Never write them here.
+      # The backend refuses to start until JWT_SECRET_KEY is set there (openssl rand -hex 32).
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:-}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      - LLM_PROVIDER=${LLM_PROVIDER:-mock}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - OPENAI_BASE_URL=${OPENAI_BASE_URL:-}
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4o-mini}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - ANTHROPIC_MODEL=${ANTHROPIC_MODEL:-claude-sonnet-5-6}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-helium}
     ports:
       - "8000:8000"
     depends_on:
@@ -56,8 +62,9 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
-    environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8000
+      # Next.js bakes NEXT_PUBLIC_ values in at build time
+      args:
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000/api/v1}
     ports:
       - "3000:3000"
     depends_on:

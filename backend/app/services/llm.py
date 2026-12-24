@@ -3,6 +3,7 @@
 Supports:
 - OpenAI API (GPT-4o, GPT-4o-mini, etc.)
 - Anthropic Claude API (Claude 3.5 Sonnet, Haiku, etc.)
+- Google Gemini API (through its OpenAI-compatible endpoint)
 - Ollama (local open-source models via REST API)
 - MockLLMClient for deterministic unit/integration testing
 
@@ -13,6 +14,7 @@ streaming `astream_generate` methods.
 from __future__ import annotations
 
 import logging
+import re
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from typing import Any
@@ -20,6 +22,29 @@ from typing import Any
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+
+def describe_llm_error(exc: Exception) -> str:
+    """Turn a provider failure into a message that is safe to show to users.
+
+    Raw provider errors can echo parts of the API key, so they are only logged.
+    """
+    if isinstance(exc, ValueError):
+        # Raised by the clients below for a missing key or an unknown provider
+        return str(exc)
+
+    status_code = getattr(exc, "status_code", None) or getattr(
+        getattr(exc, "response", None), "status_code", None
+    )
+    if status_code in (401, 403):
+        return "The LLM provider rejected the API key. Check the key in backend/.env."
+    if status_code == 404:
+        return f"The LLM provider does not offer the configured model ({settings.LLM_PROVIDER})."
+    if status_code == 429:
+        return "The LLM provider's rate limit or quota was reached. Try again shortly."
+    if "Connect" in type(exc).__name__ or "Timeout" in type(exc).__name__:
+        return "Could not reach the LLM provider. Check the connection and base URL."
+    return "The LLM provider failed to answer. See the backend log for details."
 
 
 class BaseLLMClient(ABC):
@@ -99,6 +124,8 @@ class BaseLLMClient(ABC):
 class OpenAILLMClient(BaseLLMClient):
     """OpenAI API client implementation."""
 
+    key_name = "OPENAI_API_KEY"
+
     def __init__(
         self,
         api_key: str | None = None,
@@ -118,7 +145,7 @@ class OpenAILLMClient(BaseLLMClient):
     def _get_sync_client(self) -> Any:
         if not self.api_key:
             raise ValueError(
-                "OPENAI_API_KEY is not set. Please provide a key in settings or pass api_key."
+                f"{self.key_name} is not set. Please provide a key in settings or pass api_key."
             )
         if self._sync_client is None:
             from openai import OpenAI
@@ -132,7 +159,7 @@ class OpenAILLMClient(BaseLLMClient):
     def _get_async_client(self) -> Any:
         if not self.api_key:
             raise ValueError(
-                "OPENAI_API_KEY is not set. Please provide a key in settings or pass api_key."
+                f"{self.key_name} is not set. Please provide a key in settings or pass api_key."
             )
         if self._async_client is None:
             from openai import AsyncOpenAI
@@ -220,8 +247,31 @@ class OpenAILLMClient(BaseLLMClient):
                 yield chunk.choices[0].delta.content
 
 
+class GeminiLLMClient(OpenAILLMClient):
+    """Google Gemini client, using Gemini's OpenAI-compatible endpoint."""
+
+    key_name = "GEMINI_API_KEY"
+
+    def __init__(
+        self,
+        api_key: str | None = None,
+        model: str | None = None,
+        base_url: str | None = None,
+    ) -> None:
+        super().__init__(
+            model=model or settings.GEMINI_MODEL,
+            base_url=base_url or settings.GEMINI_BASE_URL,
+        )
+        # Never fall back to the OpenAI key here
+        self.api_key = api_key or settings.GEMINI_API_KEY
+
+
 class ClaudeLLMClient(BaseLLMClient):
-    """Anthropic Claude API client implementation."""
+    """Anthropic Claude API client implementation.
+
+    ``temperature`` is accepted for interface compatibility but not sent, because
+    current Claude models reject sampling parameters.
+    """
 
     def __init__(
         self,
@@ -238,6 +288,13 @@ class ClaudeLLMClient(BaseLLMClient):
     @property
     def model_name(self) -> str:
         return self.model
+
+    @staticmethod
+    def _extract_text(response: Any) -> str:
+        """Join the text blocks, skipping any thinking blocks before them."""
+        return "".join(
+            str(block.text) for block in response.content if block.type == "text"
+        )
 
     def _get_sync_client(self) -> Any:
         if not self.api_key:
@@ -275,23 +332,18 @@ class ClaudeLLMClient(BaseLLMClient):
         max_tokens: int | None = None,
     ) -> str:
         client = self._get_sync_client()
-        temp = temperature if temperature is not None else settings.LLM_TEMPERATURE
         tokens = max_tokens or settings.LLM_MAX_TOKENS
 
         kwargs: dict[str, Any] = {
             "model": self.model,
             "max_tokens": tokens,
-            "temperature": temp,
             "messages": [{"role": "user", "content": prompt}],
         }
         if system_prompt:
             kwargs["system"] = system_prompt
 
         response = client.messages.create(**kwargs)
-        blocks = response.content
-        if blocks and hasattr(blocks[0], "text"):
-            return str(blocks[0].text)
-        return ""
+        return self._extract_text(response)
 
     async def agenerate(
         self,
@@ -301,23 +353,18 @@ class ClaudeLLMClient(BaseLLMClient):
         max_tokens: int | None = None,
     ) -> str:
         client = self._get_async_client()
-        temp = temperature if temperature is not None else settings.LLM_TEMPERATURE
         tokens = max_tokens or settings.LLM_MAX_TOKENS
 
         kwargs: dict[str, Any] = {
             "model": self.model,
             "max_tokens": tokens,
-            "temperature": temp,
             "messages": [{"role": "user", "content": prompt}],
         }
         if system_prompt:
             kwargs["system"] = system_prompt
 
         response = await client.messages.create(**kwargs)
-        blocks = response.content
-        if blocks and hasattr(blocks[0], "text"):
-            return str(blocks[0].text)
-        return ""
+        return self._extract_text(response)
 
     async def astream_generate(
         self,
@@ -332,13 +379,11 @@ class ClaudeLLMClient(BaseLLMClient):
         extract individual text deltas.
         """
         client = self._get_async_client()
-        temp = temperature if temperature is not None else settings.LLM_TEMPERATURE
         tokens = max_tokens or settings.LLM_MAX_TOKENS
 
         kwargs: dict[str, Any] = {
             "model": self.model,
             "max_tokens": tokens,
-            "temperature": temp,
             "messages": [{"role": "user", "content": prompt}],
             "stream": True,
         }
@@ -386,8 +431,7 @@ class OllamaLLMClient(BaseLLMClient):
                 temperature if temperature is not None else settings.LLM_TEMPERATURE
             ),
         }
-        if max_tokens is not None:
-            options["num_predict"] = max_tokens
+        options["num_predict"] = max_tokens or settings.LLM_MAX_TOKENS
 
         return {
             "model": self.model,
@@ -469,16 +513,23 @@ class OllamaLLMClient(BaseLLMClient):
                         continue
 
 
+MOCK_RESPONSE = (
+    "Based on the provided research context, the study investigates key experimental "
+    "findings and evaluated methodologies [1]. The proposed architecture demonstrates "
+    "consistent empirical improvements across standard evaluation benchmarks [1]."
+)
+MOCK_PASSAGE_PATTERN = re.compile(
+    r"Context Passages:\n\[1\] \(Source: [^\n]*\)\n(.+?)(?=\n\n\[2\] \(Source: |\n\nInstructions:\n)",
+    re.DOTALL,
+)
+
+
 class MockLLMClient(BaseLLMClient):
     """Deterministic mock client for testing and local simulation without API keys."""
 
     def __init__(
         self,
-        default_response: str = (
-            "Based on the provided research context, the study investigates key experimental "
-            "findings and evaluated methodologies [1]. The proposed architecture demonstrates "
-            "consistent empirical improvements across standard evaluation benchmarks [1]."
-        ),
+        default_response: str = MOCK_RESPONSE,
         responses: list[str] | None = None,
         model: str = "mock-model",
     ) -> None:
@@ -508,6 +559,24 @@ class MockLLMClient(BaseLLMClient):
         )
         if self._responses:
             return self._responses.pop(0)
+        if self._default_response is not MOCK_RESPONSE:
+            return self._default_response
+
+        # Served by the running app: answer honestly instead of inventing findings
+        passage = MOCK_PASSAGE_PATTERN.search(prompt)
+        if passage:
+            excerpt = " ".join(passage.group(1).split())[:400]
+            return (
+                "**Demo mode:** no LLM is connected, so this is the best matching "
+                f"passage rather than a written answer.\n\n{excerpt} [1]"
+            )
+        if prompt.startswith("User: "):
+            return (
+                "Hello! I'm running in demo mode without an LLM. Upload a document "
+                "and I'll show you the passages that match your questions."
+            )
+        if system_prompt and system_prompt.startswith("You are an intent classifier"):
+            return '{"intent": "RESEARCH"}'
         return self._default_response
 
     def generate(
@@ -558,7 +627,7 @@ def get_llm_client(provider: str | None = None, **kwargs: Any) -> BaseLLMClient:
     """Factory function resolving and instantiating the configured LLM client.
 
     Args:
-        provider: Provider identifier ('openai', 'anthropic' / 'claude', 'ollama', 'mock').
+        provider: Provider identifier ('openai', 'anthropic' / 'claude', 'gemini', 'ollama', 'mock').
             If None, reads from settings.LLM_PROVIDER.
         **kwargs: Optional keyword arguments passed directly to the client constructor.
 
@@ -574,6 +643,8 @@ def get_llm_client(provider: str | None = None, **kwargs: Any) -> BaseLLMClient:
         return OpenAILLMClient(**kwargs)
     elif selected in ("anthropic", "claude"):
         return ClaudeLLMClient(**kwargs)
+    elif selected == "gemini":
+        return GeminiLLMClient(**kwargs)
     elif selected == "ollama":
         return OllamaLLMClient(**kwargs)
     elif selected == "mock":
@@ -581,5 +652,5 @@ def get_llm_client(provider: str | None = None, **kwargs: Any) -> BaseLLMClient:
     else:
         raise ValueError(
             f"Unsupported LLM provider '{selected}'. "
-            "Supported options: 'openai', 'anthropic' (or 'claude'), 'ollama', 'mock'."
+            "Supported options: 'openai', 'anthropic' (or 'claude'), 'gemini', 'ollama', 'mock'."
         )

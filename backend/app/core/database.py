@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncGenerator
 
+from sqlalchemy import event
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -30,8 +32,19 @@ def get_database_url() -> str:
     """
     url = settings.DATABASE_URL
     # Ensure postgresql URLs use asyncpg driver
-    if url.startswith("postgresql://"):
-        url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
+    for prefix in ("postgresql://", "postgres://"):
+        if url.startswith(prefix):
+            url = url.replace(prefix, "postgresql+asyncpg://", 1)
+
+    # Hosted Postgres URLs carry libpq options that asyncpg does not accept
+    if url.startswith("postgresql+asyncpg://"):
+        parsed = make_url(url)
+        query = dict(parsed.query)
+        sslmode = query.pop("sslmode", None)
+        query.pop("channel_binding", None)
+        if sslmode:
+            query.setdefault("ssl", sslmode)
+        url = parsed.set(query=query).render_as_string(hide_password=False)
     return url
 
 
@@ -55,7 +68,17 @@ def create_engine_instance():
             }
         )
 
-    return create_async_engine(db_url, **engine_kwargs)
+    new_engine = create_async_engine(db_url, **engine_kwargs)
+
+    if is_sqlite:
+        # SQLite ignores ON DELETE rules unless this is enabled per connection
+        @event.listens_for(new_engine.sync_engine, "connect")
+        def _enable_foreign_keys(dbapi_connection, _record) -> None:
+            cursor = dbapi_connection.cursor()
+            cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.close()
+
+    return new_engine
 
 
 engine = create_engine_instance()

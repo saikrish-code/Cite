@@ -1,17 +1,29 @@
 """Core configuration and system settings for CiteRAG."""
 
 from functools import lru_cache
+from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+SQLITE_PREFIXES = ("sqlite+aiosqlite:///", "sqlite:///")
+INSECURE_JWT_KEYS = {
+    "default-insecure-dev-key-change-in-production-1234567890",
+    "supersecret-change-this-in-production-use-openssl-rand-hex-32",
+}
 
 
 class Settings(BaseSettings):
     """Application settings and environment variable validation."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        # Absolute paths, so settings load the same way from any working directory.
+        # Values in backend/.env take precedence over the repository root .env.
+        env_file=(BACKEND_DIR.parent / ".env", BACKEND_DIR / ".env"),
         env_file_encoding="utf-8",
+        # KEY="" in an env file means "not set", not "use an empty string".
+        env_ignore_empty=True,
         case_sensitive=True,
         extra="ignore",
     )
@@ -75,10 +87,8 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
 
-    # PostgreSQL Database
-    DATABASE_URL: str = (
-        "postgresql+asyncpg://postgres:postgrespassword@localhost:5432/citerag"
-    )
+    # Relational database: SQLite by default so local setup needs no server
+    DATABASE_URL: str = "sqlite+aiosqlite:///./citerag.db"
 
     # ChromaDB
     CHROMA_PERSIST_DIRECTORY: str = "./chroma_data"
@@ -101,23 +111,69 @@ class Settings(BaseSettings):
 
     # LLM Settings & API Keys
     LLM_PROVIDER: str = (
-        "openai"  # "openai", "anthropic" / "claude", "ollama", or "mock"
+        "mock"  # "openai", "anthropic" / "claude", "gemini", "ollama", or "mock"
     )
     OPENAI_API_KEY: str | None = None
     OPENAI_MODEL: str = "gpt-4o-mini"
     OPENAI_BASE_URL: str | None = None
 
     ANTHROPIC_API_KEY: str | None = None
-    ANTHROPIC_MODEL: str = "claude-3-5-sonnet-20241022"
+    ANTHROPIC_MODEL: str = "claude-sonnet-5-6"
     ANTHROPIC_BASE_URL: str | None = None
 
     OLLAMA_BASE_URL: str = "http://localhost:11434"
     OLLAMA_MODEL: str = "llama3.2"
 
     GEMINI_API_KEY: str | None = None
+    GEMINI_MODEL: str = "gemini-helium"
+    GEMINI_BASE_URL: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
 
     LLM_TEMPERATURE: float = 0.0
-    LLM_MAX_TOKENS: int = 1024
+    # Reasoning models spend part of this budget before writing the answer
+    LLM_MAX_TOKENS: int = 4096
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def _anchor_sqlite_path(cls, url: str) -> str:
+        """Resolve relative SQLite paths against the backend directory."""
+        for prefix in SQLITE_PREFIXES:
+            if url.startswith(prefix):
+                path = url[len(prefix) :]
+                if path and not path.startswith(":memory:"):
+                    path = (BACKEND_DIR / path).resolve().as_posix()
+                return f"sqlite+aiosqlite:///{path}"
+        return url
+
+    @field_validator("CHROMA_PERSIST_DIRECTORY")
+    @classmethod
+    def _anchor_chroma_path(cls, path: str) -> str:
+        """Resolve a relative Chroma directory against the backend directory."""
+        return path if path == ":memory:" else str((BACKEND_DIR / path).resolve())
+
+    @model_validator(mode="after")
+    def _require_secure_jwt_key(self) -> "Settings":
+        """Refuse to run in production with a publicly known signing key."""
+        if (
+            self.ENVIRONMENT.lower() == "production"
+            and self.JWT_SECRET_KEY in INSECURE_JWT_KEYS
+        ):
+            raise ValueError(
+                "JWT_SECRET_KEY must be set to a private random value in production. "
+                "Generate one with: openssl rand -hex 32"
+            )
+        return self
+
+    @property
+    def llm_ready(self) -> bool:
+        """Report whether the selected LLM provider has the key it needs."""
+        required_keys = {
+            "openai": self.OPENAI_API_KEY,
+            "anthropic": self.ANTHROPIC_API_KEY,
+            "claude": self.ANTHROPIC_API_KEY,
+            "gemini": self.GEMINI_API_KEY,
+        }
+        provider = self.LLM_PROVIDER.strip().lower()
+        return provider in {"ollama", "mock"} or bool(required_keys.get(provider))
 
 
 @lru_cache

@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import sys
+import threading
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -20,6 +22,45 @@ from app.core.config import settings
 from app.schemas.document import VectorSearchResult
 
 logger = logging.getLogger(__name__)
+
+# Loaded (tokenizer, model) pairs are shared process-wide
+_models: dict[tuple[str, str | None], tuple[Any, Any]] = {}
+_models_lock = threading.Lock()
+
+
+def _load_model(model_name: str, device: str | None) -> tuple[Any, Any]:
+    """Return the shared tokenizer and model, loading them on first use."""
+    key = (model_name, device)
+    with _models_lock:
+        if key not in _models:
+            from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+            def load(**kwargs: Any) -> tuple[Any, Any]:
+                return (
+                    AutoTokenizer.from_pretrained(model_name, **kwargs),
+                    AutoModelForSequenceClassification.from_pretrained(
+                        model_name, **kwargs
+                    ),
+                )
+
+            logger.info("Loading CrossEncoder model: %s", model_name)
+            try:
+                # Prefer the local copy: this works offline and skips hub requests
+                tokenizer, model = load(local_files_only=True)
+            except Exception:
+                tokenizer, model = load()
+            if device:
+                model.to(device)
+            model.eval()
+            _models[key] = (tokenizer, model)
+        return _models[key]
+
+
+def _sigmoid(logit: float) -> float:
+    """Map an unbounded relevance logit to a 0-1 score."""
+    if logit >= 0:
+        return 1.0 / (1.0 + math.exp(-logit))
+    return math.exp(logit) / (1.0 + math.exp(logit))
 
 
 class BaseReranker(ABC):
@@ -88,18 +129,12 @@ class CrossEncoderReranker(BaseReranker):
 
     def _ensure_model_loaded(self) -> None:
         """Lazily load the tokenizer and sequence classification model on first inference."""
-        if self._model is not None:
-            return
+        if self._model is None:
+            self._tokenizer, self._model = _load_model(self.model_name, self.device)
 
-        import torch
-        from transformers import AutoModelForSequenceClassification, AutoTokenizer
-
-        logger.info("Loading CrossEncoder model: %s", self.model_name)
-        self._tokenizer = AutoTokenizer.from_pretrained(self.model_name)
-        self._model = AutoModelForSequenceClassification.from_pretrained(self.model_name)
-        if self.device:
-            self._model.to(self.device)
-        self._model.eval()
+    def preload(self) -> None:
+        """Load the model now instead of on first use."""
+        self._ensure_model_loaded()
 
     def rerank(
         self,
@@ -155,12 +190,12 @@ class CrossEncoderReranker(BaseReranker):
 
             # Rebuild results with cross-encoder relevance scores
             rescored: list[tuple[float, VectorSearchResult]] = []
-            for score, cand in zip(scores, candidates):
+            for score, cand in zip(scores, candidates, strict=True):
                 rescored_cand = VectorSearchResult(
                     chunk_id=cand.chunk_id,
                     text=cand.text,
                     metadata=cand.metadata,
-                    score=round(float(score), 4),
+                    score=round(_sigmoid(float(score)), 4),
                 )
                 rescored.append((float(score), rescored_cand))
 
@@ -193,7 +228,7 @@ class MockReranker(BaseReranker):
 
         query_words = set(query.lower().split())
         scored: list[tuple[float, VectorSearchResult]] = []
-        for idx, cand in enumerate(candidates):
+        for cand in candidates:
             overlap = sum(1 for w in query_words if w in cand.text.lower())
             mock_score = round(float(overlap + (cand.score or 0.0)) * self.score_multiplier, 4)
             scored.append(

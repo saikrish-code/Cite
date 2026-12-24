@@ -218,6 +218,9 @@ class RecursiveTokenChunker(BaseChunker):
             if merged and self.chunk_overlap > 0:
                 prev = merged[-1]
                 overlap_text = prev[-self.chunk_overlap :]
+                # Splitting dropped the separator, so keep the words apart
+                if not overlap_text[-1].isspace() and not segment[0].isspace():
+                    overlap_text += " "
                 candidate = overlap_text + segment
                 if len(candidate) <= self.chunk_size:
                     merged.append(candidate)

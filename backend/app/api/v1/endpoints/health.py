@@ -28,5 +28,7 @@ async def check_health() -> HealthResponse:
         project_name=settings.PROJECT_NAME,
         environment=settings.ENVIRONMENT,
         version=settings.VERSION,
+        llm_provider=settings.LLM_PROVIDER.strip().lower(),
+        llm_ready=settings.llm_ready,
         timestamp=datetime.now(UTC),
     )

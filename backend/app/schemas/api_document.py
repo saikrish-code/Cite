@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -23,7 +23,7 @@ class DocumentUploadResponse(BaseModel):
         description="Human-readable status message",
     )
     created_at: datetime = Field(
-        default_factory=datetime.utcnow,
+        default_factory=lambda: datetime.now(UTC),
         description="UTC timestamp when the upload was accepted",
     )
 
@@ -37,6 +37,9 @@ class DocumentListItem(BaseModel):
     filename: str = Field(..., description="Original filename")
     status: str = Field(..., description="Ingestion status: 'processing', 'ready', or 'failed'")
     chunk_count: int = Field(default=0, ge=0, description="Number of indexed chunks")
+    error_message: str | None = Field(
+        default=None, description="Why ingestion failed, if it did"
+    )
     user_id: str = Field(default="anonymous", description="Owner user ID")
     created_at: datetime = Field(..., description="UTC timestamp of upload")
 

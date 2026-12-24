@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies import get_current_user
@@ -61,16 +63,24 @@ async def signup(
         )
 
     # Hash password with bcrypt
-    hashed_pwd = get_password_hash(payload.password)
+    hashed_pwd = await asyncio.to_thread(get_password_hash, payload.password)
 
     user = User(
         email=clean_email,
         hashed_password=hashed_pwd,
-        full_name=payload.full_name.strip() if payload.full_name else None,
+        full_name=(payload.full_name or "").strip() or None,
         is_active=True,
     )
     db.add(user)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        # A concurrent signup took this email after the check above
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A user with this email already exists.",
+        ) from exc
     await db.refresh(user)
 
     logger.info("Registered new user: %s (id=%s)", user.email, user.id)
@@ -113,7 +123,9 @@ async def login(
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
 
-    if user is None or not verify_password(payload.password, user.hashed_password):
+    if user is None or not await asyncio.to_thread(
+        verify_password, payload.password, user.hashed_password
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password.",

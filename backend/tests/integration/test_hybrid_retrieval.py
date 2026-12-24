@@ -6,8 +6,9 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.api.v1.endpoints.documents import _background_ingest
-from app.core.database import Base, engine
+from app.core.database import AsyncSessionLocal, Base, engine
 from app.main import app
+from app.models.document import Document
 
 
 @pytest.fixture(autouse=True)
@@ -44,6 +45,11 @@ async def test_hybrid_retrieval_modes_and_latency_metrics() -> None:
             "FlashAttention achieves 2x-4x speedup compared to standard attention."
         )
         doc_id = "doc-flash-1"
+        async with AsyncSessionLocal() as session:
+            session.add(
+                Document(id=doc_id, user_id=user_id, filename="flash_attention.txt")
+            )
+            await session.commit()
         await _background_ingest(
             file_bytes=sample_text.encode("utf-8"),
             filename="flash_attention.txt",

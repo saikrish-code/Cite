@@ -1,6 +1,5 @@
 """Unit tests for Reciprocal Rank Fusion (RRF) algorithm."""
 
-import pytest
 
 from app.schemas.document import VectorChunkMetadata, VectorSearchResult
 from app.services.hybrid_retriever import reciprocal_rank_fusion

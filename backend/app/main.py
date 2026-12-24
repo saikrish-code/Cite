@@ -4,17 +4,48 @@ import sys
 if "torchcodec" not in sys.modules:
     sys.modules["torchcodec"] = None
 
+import asyncio
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy import update
 
 from app.api.v1.endpoints.health import check_health
 from app.api.v1.router import api_router
-from app.core.database import init_db
 from app.core.config import settings
+from app.core.database import AsyncSessionLocal, init_db
+from app.models.document import Document
 from app.schemas.health import HealthResponse
+from app.services.embeddings import SentenceTransformerEmbeddingService
+from app.services.reranker import CrossEncoderReranker
+
+logger = logging.getLogger(__name__)
+
+
+async def _fail_interrupted_documents() -> None:
+    """Mark documents whose ingestion was cut off by a restart as failed."""
+    async with AsyncSessionLocal() as session:
+        await session.execute(
+            update(Document)
+            .where(Document.status == "processing")
+            .values(
+                status="failed",
+                error_message="Indexing was interrupted. Delete this file and upload it again.",
+            )
+        )
+        await session.commit()
+
+
+def _preload_models() -> None:
+    """Load the embedding and reranker models so the first question is fast."""
+    try:
+        SentenceTransformerEmbeddingService().preload()
+        CrossEncoderReranker().preload()
+    except Exception as exc:
+        logger.warning("Model preload failed, will retry on first use: %s", exc)
 
 
 @asynccontextmanager
@@ -29,7 +60,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """
     # Startup actions: verify and initialize database tables
     await init_db()
+    await _fail_interrupted_documents()
+    if not settings.llm_ready:
+        logger.error(
+            "LLM_PROVIDER is '%s' but its API key is missing. Chat will fail until "
+            "the key is set in backend/.env.",
+            settings.LLM_PROVIDER,
+        )
+    preload_task = asyncio.create_task(asyncio.to_thread(_preload_models))
     yield
+    preload_task.cancel()
     # Shutdown actions (e.g. closing connection pools, flushing telemetry)
 
 
@@ -53,6 +93,12 @@ def create_application() -> FastAPI:
         application.add_middleware(
             CORSMiddleware,
             allow_origins=settings.cors_origins_list,
+            # Next.js moves to another port when 3000 is taken
+            allow_origin_regex=(
+                None
+                if settings.ENVIRONMENT.lower() == "production"
+                else r"http://(localhost|127\.0\.0\.1):\d+"
+            ),
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],

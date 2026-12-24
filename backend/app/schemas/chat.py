@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+RetrievalMode = Literal["vector_only", "hybrid", "hybrid_rerank"]
 
 
 class Citation(BaseModel):
@@ -64,7 +67,7 @@ class RAGRequest(BaseModel):
     user_id: str | None = Field(
         default=None, description="Optional user ID for multi-tenant isolation"
     )
-    retrieval_mode: str | None = Field(
+    retrieval_mode: RetrievalMode | None = Field(
         default=None,
         description="Optional retrieval mode override: 'vector_only', 'hybrid', 'hybrid_rerank'",
     )
@@ -117,7 +120,7 @@ class ChatRequest(BaseModel):
         default=None,
         description="Optional user ID for multi-tenant isolation (defaults to 'anonymous')",
     )
-    retrieval_mode: str | None = Field(
+    retrieval_mode: RetrievalMode | None = Field(
         default=None,
         description="Optional retrieval mode override: 'vector_only', 'hybrid', 'hybrid_rerank'",
     )
@@ -180,6 +183,6 @@ class ChatHistoryEntry(BaseModel):
     )
     context_found: bool = Field(default=True, description="Whether context was found")
     created_at: datetime = Field(
-        default_factory=datetime.utcnow,
+        default_factory=lambda: datetime.now(UTC),
         description="UTC timestamp of the exchange",
     )

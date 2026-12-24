@@ -2,8 +2,6 @@
 
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 from app.schemas.document import VectorChunkMetadata, VectorSearchResult
 from app.services.reranker import CrossEncoderReranker, MockReranker
 
@@ -83,8 +81,8 @@ class TestCrossEncoderReranker:
         reranked = reranker.rerank(query="query", candidates=candidates, top_k=2)
 
         assert len(reranked) == 2
-        # c2 had logit 0.9, so it should be ranked first
+        # c2 had the higher logit (0.9). Scores are sigmoid(logit), in 0-1
         assert reranked[0].chunk_id == "c2"
-        assert reranked[0].score == 0.9
+        assert reranked[0].score == 0.7109
         assert reranked[1].chunk_id == "c1"
-        assert reranked[1].score == 0.2
+        assert reranked[1].score == 0.5498

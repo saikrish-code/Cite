@@ -18,8 +18,12 @@ import AuthView from "@/components/AuthView";
 import UserMenu from "@/components/UserMenu";
 import { useAuth } from "@/context/AuthContext";
 import {
+  API_BASE_URL,
+  ApiError,
   DocumentItem,
   Citation,
+  HealthStatus,
+  getHealth,
   listDocuments,
   streamChat,
 } from "@/lib/api";
@@ -44,8 +48,60 @@ function getCurrentTimestamp(): string {
   });
 }
 
+const OFFLINE_RETRY_MS = 5000;
+
 export default function Home() {
-  const { user, token, isAuthenticated, isLoading: isAuthLoading } = useAuth();
+  const { user, isAuthenticated, isLoading, connectionError, retryConnection, logout } =
+    useAuth();
+
+  if (isLoading) {
+    return (
+      <div className="flex h-dvh items-center justify-center bg-slate-950">
+        <div className="flex flex-col items-center gap-3" role="status">
+          <div className="h-8 w-8 rounded-full border-2 border-indigo-500 border-t-transparent animate-spin" />
+          <p className="text-xs text-slate-400 font-medium">Checking your session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (isAuthenticated) {
+    // The key gives each account a fresh workspace with no leftover state
+    return <Workspace key={user?.id} />;
+  }
+
+  if (connectionError) {
+    return (
+      <div className="flex h-dvh items-center justify-center bg-slate-950 p-4">
+        <div className="max-w-md space-y-4" role="alert">
+          <h1 className="text-lg font-semibold text-slate-100">Waiting for the backend</h1>
+          <p className="text-sm text-slate-400 break-words">
+            {connectionError} You are still signed in, and this page reconnects on its own.
+          </p>
+          <div className="flex gap-3">
+            <button
+              onClick={retryConnection}
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-medium text-white"
+            >
+              Retry now
+            </button>
+            <button
+              onClick={logout}
+              className="px-4 py-2 rounded-lg text-sm text-slate-300 hover:bg-slate-800"
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return <AuthView />;
+}
+
+function Workspace() {
+  const { token, expireSession } = useAuth();
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -55,66 +111,55 @@ export default function Home() {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [backendConnected, setBackendConnected] = useState<boolean | null>(null);
   const [isLoadingDocs, setIsLoadingDocs] = useState(true);
+  const [health, setHealth] = useState<HealthStatus | null>(null);
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
 
-  // Clear state when user switches or logs out
-  useEffect(() => {
-    setMessages([]);
-    setSelectedDocId(null);
-  }, [user?.id]);
+  // Stop a running answer when the user signs out
+  useEffect(() => () => abortControllerRef.current?.abort(), []);
 
   // Auto-scroll chat to bottom
   const scrollToBottom = useCallback(() => {
     chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, []);
 
-  // Fetch documents list and test backend health
+  // Fetch the document list, which also shows whether the backend is up
   const refreshDocuments = useCallback(async () => {
-    if (!token) return;
     try {
-      const docs = await listDocuments(token);
-      setDocuments(docs);
+      setDocuments(await listDocuments(token));
       setBackendConnected(true);
     } catch (err) {
-      console.error("Failed to load documents:", err);
+      const status = err instanceof ApiError ? err.status : 0;
+      if (status === 401) {
+        expireSession();
+        return;
+      }
       setBackendConnected(false);
     } finally {
       setIsLoadingDocs(false);
     }
-  }, [token]);
+  }, [token, expireSession]);
 
+  // Load on start, then keep retrying while the backend is offline
   useEffect(() => {
-    let active = true;
-    if (!token) {
-      setDocuments([]);
-      setIsLoadingDocs(false);
-      return;
-    }
-    setIsLoadingDocs(true);
-    (async () => {
-      try {
-        const docs = await listDocuments(token);
-        if (active) {
-          setDocuments(docs);
-          setBackendConnected(true);
-        }
-      } catch (err) {
-        console.error("Failed to load documents:", err);
-        if (active) {
-          setBackendConnected(false);
-        }
-      } finally {
-        if (active) {
-          setIsLoadingDocs(false);
-        }
-      }
-    })();
+    if (backendConnected === true) return;
+    const timer = setTimeout(
+      refreshDocuments,
+      backendConnected === null ? 0 : OFFLINE_RETRY_MS
+    );
+    const interval = setInterval(refreshDocuments, OFFLINE_RETRY_MS);
     return () => {
-      active = false;
+      clearTimeout(timer);
+      clearInterval(interval);
     };
-  }, [token]);
+  }, [backendConnected, refreshDocuments]);
+
+  // Read the LLM setup whenever the backend comes up
+  useEffect(() => {
+    if (!backendConnected) return;
+    getHealth().then(setHealth, () => setHealth(null));
+  }, [backendConnected]);
 
   // Scroll on message updates
   useEffect(() => {
@@ -126,7 +171,7 @@ export default function Home() {
 
   // Handle sending a question
   const handleSendMessage = async (queryText: string) => {
-    if (isStreaming) return;
+    if (isStreaming || backendConnected === false) return;
 
     const userMessageId = createMessageId("user");
     const assistantMessageId = createMessageId("assistant");
@@ -195,7 +240,12 @@ export default function Home() {
           setIsStreaming(false);
           abortControllerRef.current = null;
         },
-        onError: (errorMessage) => {
+        onError: (errorMessage, status) => {
+          if (status === 401) {
+            expireSession();
+            return;
+          }
+          if (status === 0) setBackendConnected(false);
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantMessageId
@@ -203,7 +253,7 @@ export default function Home() {
                     ...m,
                     isStreaming: false,
                     error: errorMessage,
-                    content: m.content || "Failed to generate answer.",
+                    content: m.content,
                   }
                 : m
             )
@@ -233,25 +283,8 @@ export default function Home() {
     setMessages([]);
   };
 
-  if (isAuthLoading) {
-    return (
-      <div className="flex h-screen w-screen items-center justify-center bg-slate-950 text-slate-100">
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 rounded-full border-2 border-indigo-500 border-t-transparent animate-spin" />
-          <p className="text-xs text-slate-400 font-medium">
-            Verifying CiteRAG session...
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!isAuthenticated) {
-    return <AuthView />;
-  }
-
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-slate-950 text-slate-100 antialiased">
+    <div className="flex h-dvh w-full overflow-hidden bg-slate-950 text-slate-100 antialiased">
       {/* Mobile Sidebar Overlay */}
       {mobileSidebarOpen && (
         <div className="fixed inset-0 z-40 md:hidden flex">
@@ -304,10 +337,10 @@ export default function Home() {
                 CR
               </div>
               <div className="flex items-baseline gap-1.5">
-                <span className="font-semibold text-sm tracking-tight text-slate-100">
+                <span className="hidden sm:inline font-semibold text-sm tracking-tight text-slate-100">
                   CiteRAG
                 </span>
-                <span className="text-[11px] text-indigo-400 hidden sm:inline-block font-mono">
+                <span className="text-[11px] text-indigo-400 hidden xl:inline-block whitespace-nowrap font-mono">
                   research assistant
                 </span>
               </div>
@@ -324,9 +357,9 @@ export default function Home() {
           </div>
 
           {/* Right Header Actions */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 shrink-0">
             {/* Retrieval Mode Benchmark Switcher */}
-            <div className="hidden lg:flex items-center bg-slate-800/80 border border-slate-700/60 rounded-lg p-0.5 text-xs shadow-inner">
+            <div className="hidden xl:flex items-center whitespace-nowrap bg-slate-800/80 border border-slate-700/60 rounded-lg p-0.5 text-xs shadow-inner">
               <button
                 onClick={() => setRetrievalMode("hybrid_rerank")}
                 className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md transition-all font-medium text-[11px] ${
@@ -364,7 +397,7 @@ export default function Home() {
             </div>
 
             {/* Mobile / Compact Mode Selector */}
-            <div className="lg:hidden flex items-center">
+            <div className="xl:hidden flex items-center">
               <select
                 value={retrievalMode}
                 onChange={(e) =>
@@ -372,18 +405,18 @@ export default function Home() {
                     e.target.value as "vector_only" | "hybrid" | "hybrid_rerank"
                   )
                 }
-                className="bg-slate-850 border border-slate-700 text-[11px] text-slate-200 rounded-lg px-2 py-1 outline-hidden"
+                className="bg-slate-900 border border-slate-700 text-[11px] text-slate-200 rounded-lg px-2 py-1 outline-hidden"
                 title="Select retrieval pipeline"
               >
-                <option value="hybrid_rerank">⚡ Hybrid + Rerank</option>
-                <option value="hybrid">🔀 Hybrid (RRF)</option>
-                <option value="vector_only">🎯 Vector Only</option>
+                <option value="hybrid_rerank">Hybrid + Rerank</option>
+                <option value="hybrid">Hybrid (RRF)</option>
+                <option value="vector_only">Vector Only</option>
               </select>
             </div>
 
             {/* Backend status indicator */}
             <div
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-850 border border-slate-800 text-[11px]"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-900 border border-slate-800 text-[11px]"
               title={
                 backendConnected === true
                   ? "Backend connected (FastAPI)"
@@ -433,7 +466,7 @@ export default function Home() {
             <div className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 text-red-400 shrink-0" />
               <span>
-                Cannot reach FastAPI backend at <code>http://localhost:8000</code>. Make sure the backend server is running.
+                Cannot reach FastAPI backend at <code>{API_BASE_URL}</code>. Make sure the backend server is running.
               </span>
             </div>
             <button
@@ -442,6 +475,21 @@ export default function Home() {
             >
               <RefreshCw className="h-3 w-3" /> Retry
             </button>
+          </div>
+        )}
+
+        {/* LLM setup notice */}
+        {backendConnected && health?.llm_ready === false && (
+          <div className="bg-red-950/80 border-b border-red-800/80 px-4 py-2 text-xs text-red-200">
+            The API key for <code>{health.llm_provider}</code> is missing, so questions
+            will fail. Set it in <code>backend/.env</code> and restart the backend.
+          </div>
+        )}
+        {backendConnected && health?.llm_provider === "mock" && (
+          <div className="bg-amber-950/50 border-b border-amber-800/50 px-4 py-2 text-xs text-amber-200">
+            Demo mode: no LLM is connected, so you get matching passages instead of
+            written answers. Set <code>LLM_PROVIDER</code> and its API key in{" "}
+            <code>backend/.env</code>, then restart the backend.
           </div>
         )}
 
@@ -473,6 +521,7 @@ export default function Home() {
                     <button
                       key={idx}
                       onClick={() => handleSendMessage(prompt)}
+                      disabled={backendConnected === false}
                       className="p-3 rounded-xl bg-slate-900/70 border border-slate-800/80 hover:border-indigo-500/40 hover:bg-slate-900 text-xs text-slate-300 hover:text-slate-100 transition-all text-left group flex items-start justify-between gap-2 shadow-xs"
                     >
                       <span>{prompt}</span>

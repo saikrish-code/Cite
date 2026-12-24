@@ -14,7 +14,6 @@ import logging
 import math
 import re
 from collections import Counter
-from typing import Any
 
 from app.core.config import settings
 from app.schemas.document import VectorSearchResult
@@ -139,7 +138,7 @@ class BM25SearchService:
 
         # Pair each chunk with its BM25 score
         scored_results: list[tuple[float, VectorSearchResult]] = []
-        for score, chunk in zip(scores, chunks):
+        for score, chunk in zip(scores, chunks, strict=True):
             # Only include passages that have at least some term overlap (score > 0)
             if score > 0.0:
                 scored_chunk = VectorSearchResult(

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
 class UserRegister(BaseModel):
@@ -24,6 +24,14 @@ class UserRegister(BaseModel):
         max_length=128,
         description="Optional full name or display name",
     )
+
+    @field_validator("password")
+    @classmethod
+    def _password_fits_bcrypt(cls, value: str) -> str:
+        """Reject passwords longer than bcrypt can hash."""
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Password must be at most 72 bytes long.")
+        return value
 
 
 class UserLogin(BaseModel):

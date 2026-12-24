@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -16,7 +16,6 @@ from app.models.document import Document
 from app.models.user import User
 from app.schemas.document import VectorChunkMetadata, VectorSearchResult
 from app.services.document_store import chat_store
-from sqlalchemy import select
 
 
 @pytest.fixture(autouse=True)

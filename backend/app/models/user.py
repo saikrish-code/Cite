@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
-from typing import TYPE_CHECKING, List
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -48,23 +48,23 @@ class User(Base):
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
         nullable=False,
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
-        default=lambda: datetime.now(timezone.utc),
-        onupdate=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
         nullable=False,
     )
 
     # Relationships with cascade deletion
-    documents: Mapped[List[Document]] = relationship(
+    documents: Mapped[list[Document]] = relationship(
         "Document",
         back_populates="user",
         cascade="all, delete-orphan",
     )
-    chat_messages: Mapped[List[ChatMessage]] = relationship(
+    chat_messages: Mapped[list[ChatMessage]] = relationship(
         "ChatMessage",
         back_populates="user",
         cascade="all, delete-orphan",

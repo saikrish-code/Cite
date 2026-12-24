@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import threading
 from abc import ABC, abstractmethod
 from typing import Any
 
@@ -17,6 +18,28 @@ if "torchcodec" not in sys.modules:
     sys.modules["torchcodec"] = None
 
 from app.core.config import settings
+
+# Loaded models are shared process-wide: loading one takes seconds
+_models: dict[tuple[str, str | None], Any] = {}
+_models_lock = threading.Lock()
+
+
+def _load_model(model_name: str, device: str | None) -> Any:
+    """Return the shared SentenceTransformer, loading it on first use."""
+    key = (model_name, device)
+    with _models_lock:
+        if key not in _models:
+            from sentence_transformers import SentenceTransformer
+
+            try:
+                # Prefer the local copy: this works offline and skips hub requests
+                model = SentenceTransformer(
+                    model_name, device=device, local_files_only=True
+                )
+            except Exception:
+                model = SentenceTransformer(model_name, device=device)
+            _models[key] = model
+        return _models[key]
 
 
 class BaseEmbeddingService(ABC):
@@ -116,13 +139,12 @@ class SentenceTransformerEmbeddingService(BaseEmbeddingService):
             SentenceTransformer: Cached instance of the loaded model.
         """
         if self._model is None:
-            from sentence_transformers import SentenceTransformer
-
-            self._model = SentenceTransformer(
-                model_name_or_path=self.model_name,
-                device=self.device,
-            )
+            self._model = _load_model(self.model_name, self.device)
         return self._model
+
+    def preload(self) -> None:
+        """Load the model now instead of on first use."""
+        _ = self.model
 
     @property
     def dimension(self) -> int:

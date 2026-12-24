@@ -73,7 +73,7 @@ class TestDocumentUpload:
 
         with patch(
             "app.api.v1.endpoints.documents._background_ingest"
-        ) as mock_ingest:
+        ):
             response = await client.post(
                 "/api/v1/documents/upload",
                 files={"file": ("test_paper.pdf", io.BytesIO(fake_pdf), "application/pdf")},
@@ -220,6 +220,15 @@ class TestDocumentList:
 
     async def test_list_filtered_by_user(self, client: AsyncClient) -> None:
         """Listing returns only matching user documents."""
+        async with AsyncSessionLocal() as session:
+            session.add(
+                User(
+                    id="other-user",
+                    email="other@university.edu",
+                    hashed_password="hashed_pwd",
+                )
+            )
+            await session.commit()
         await _add_test_doc("doc-a", filename="a.pdf", user_id="test-user-id")
         await _add_test_doc("doc-b", filename="b.pdf", user_id="other-user")
 

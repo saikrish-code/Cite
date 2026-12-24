@@ -8,7 +8,7 @@ import React, {
   useCallback,
   ReactNode,
 } from "react";
-import { User, registerUser, loginUser, getCurrentUser } from "@/lib/api";
+import { ApiError, User, registerUser, loginUser, getCurrentUser } from "@/lib/api";
 
 interface AuthContextType {
   user: User | null;
@@ -18,16 +18,27 @@ interface AuthContextType {
   login: (email: string, password: string) => Promise<void>;
   signup: (email: string, password: string, fullName?: string) => Promise<void>;
   logout: () => void;
+  /** Set when a saved session could not be checked: the backend is down. */
+  connectionError: string | null;
+  retryConnection: () => void;
+  /** Shown on the sign-in page after a session ends on its own. */
+  notice: string | null;
+  expireSession: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 const TOKEN_KEY = "citerag_access_token";
+const SESSION_EXPIRED = "Your session has expired. Please sign in again.";
+const RETRY_INTERVAL_MS = 4000;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   // Initialize session from localStorage
   useEffect(() => {
@@ -40,11 +51,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (active) {
             setToken(storedToken);
             setUser(profile);
+            setConnectionError(null);
           }
         }
       } catch (err) {
-        console.warn("Stored auth token invalid or expired:", err);
-        localStorage.removeItem(TOKEN_KEY);
+        const status = err instanceof ApiError ? err.status : 0;
+        if (status === 401 || status === 403) {
+          localStorage.removeItem(TOKEN_KEY);
+          if (active) {
+            setConnectionError(null);
+            setNotice(SESSION_EXPIRED);
+          }
+        } else if (active) {
+          // Keep the token: the backend may only be starting up
+          setConnectionError(
+            err instanceof Error ? err.message : "Could not check your session."
+          );
+        }
       } finally {
         if (active) {
           setIsLoading(false);
@@ -56,13 +79,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [attempt]);
+
+  const retryConnection = useCallback(() => setAttempt((n) => n + 1), []);
+
+  // Reconnect on its own once the backend is up
+  useEffect(() => {
+    if (!connectionError) return;
+    const timer = setInterval(retryConnection, RETRY_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [connectionError, retryConnection]);
 
   const login = useCallback(async (email: string, password: string) => {
     const authData = await loginUser(email, password);
     localStorage.setItem(TOKEN_KEY, authData.access_token);
     setToken(authData.access_token);
     setUser(authData.user);
+    setNotice(null);
   }, []);
 
   const signup = useCallback(
@@ -71,6 +104,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.setItem(TOKEN_KEY, authData.access_token);
       setToken(authData.access_token);
       setUser(authData.user);
+    setNotice(null);
     },
     []
   );
@@ -79,7 +113,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.removeItem(TOKEN_KEY);
     setToken(null);
     setUser(null);
+    setConnectionError(null);
+    setNotice(null);
   }, []);
+
+  const expireSession = useCallback(() => {
+    logout();
+    setNotice(SESSION_EXPIRED);
+  }, [logout]);
 
   return (
     <AuthContext.Provider
@@ -91,6 +132,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         login,
         signup,
         logout,
+        connectionError,
+        retryConnection,
+        notice,
+        expireSession,
       }}
     >
       {children}

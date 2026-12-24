@@ -19,6 +19,7 @@ import pytest
 from app.schemas.chat import RAGResponse
 from app.schemas.document import ChunkMetadata, TextChunk
 from app.services.embeddings import BaseEmbeddingService
+from app.services.intent import INTENT_CLASSIFIER_PROMPT
 from app.services.llm import (
     ClaudeLLMClient,
     MockLLMClient,
@@ -98,6 +99,15 @@ def populated_vector_store() -> ChromaVectorStore:
     ]
     store.add_chunks(chunks, document_id="doc_attn_123", user_id="user_alice")
     return store
+
+
+def _answer_calls(client: MockLLMClient) -> list[dict]:
+    """Return recorded calls, leaving out the intent classification step."""
+    return [
+        call
+        for call in client.call_history
+        if call["system_prompt"] != INTENT_CLASSIFIER_PROMPT
+    ]
 
 
 class TestLLMClients:
@@ -281,7 +291,7 @@ class TestRAGService:
         resp = rag_service.answer(query="Any question")
         assert resp.context_found is False
         assert resp.citations == []
-        assert len(mock_llm.call_history) == 0
+        assert _answer_calls(mock_llm) == []
 
     def test_filter_isolation_by_user_id(
         self, populated_vector_store: ChromaVectorStore
@@ -299,7 +309,7 @@ class TestRAGService:
         )
         assert resp.context_found is False
         assert resp.citations == []
-        assert len(mock_llm.call_history) == 0
+        assert _answer_calls(mock_llm) == []
 
     def test_filter_matching_document_id(
         self, populated_vector_store: ChromaVectorStore
@@ -334,8 +344,9 @@ class TestRAGService:
 
         rag_service.answer(query="What is self-attention?", k=2)
 
-        assert len(mock_llm.call_history) == 1
-        recorded = mock_llm.call_history[0]
+        answer_calls = _answer_calls(mock_llm)
+        assert len(answer_calls) == 1
+        recorded = answer_calls[0]
         prompt = recorded["prompt"]
         system_prompt = recorded["system_prompt"]
 

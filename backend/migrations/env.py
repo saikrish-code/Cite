@@ -20,7 +20,8 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 # Override sqlalchemy.url with dynamic application setting
-config.set_main_option("sqlalchemy.url", get_database_url())
+# "%" is ConfigParser syntax, so escape URL-encoded characters
+config.set_main_option("sqlalchemy.url", get_database_url().replace("%", "%%"))
 
 
 def run_migrations_offline() -> None:

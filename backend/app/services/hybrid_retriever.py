@@ -232,6 +232,15 @@ class HybridRetriever:
         )
         metrics.rrf_ms = round((time.perf_counter() - t_rrf_start) * 1000, 2)
 
+        # Scale raw RRF sums (at most 2 / (k + 1)) to 0-1 so they read as relevance
+        max_rrf_score = 2.0 / (self.rrf_k + 1)
+        fused_results = [
+            item.model_copy(
+                update={"score": round(min(1.0, item.score / max_rrf_score), 4)}
+            )
+            for item in fused_results
+        ]
+
         if not fused_results:
             metrics.total_ms = round((time.perf_counter() - t_total_start) * 1000, 2)
             return [], metrics

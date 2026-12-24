@@ -13,8 +13,10 @@ import {
   Filter,
   X,
 } from "lucide-react";
-import { DocumentItem, uploadDocument, deleteDocument } from "@/lib/api";
+import { ApiError, DocumentItem, uploadDocument, deleteDocument } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
+
+const MAX_UPLOAD_MB = 50;
 
 interface UploadingFile {
   id: string;
@@ -29,7 +31,7 @@ interface DocumentSidebarProps {
   documents: DocumentItem[];
   selectedDocId: string | null;
   onSelectDoc: (id: string | null) => void;
-  onDocumentsChange: () => void;
+  onDocumentsChange: () => Promise<void> | void;
   onCloseMobile?: () => void;
 }
 
@@ -40,7 +42,7 @@ export default function DocumentSidebar({
   onDocumentsChange,
   onCloseMobile,
 }: DocumentSidebarProps) {
-  const { token } = useAuth();
+  const { token, expireSession } = useAuth();
   const [isDragging, setIsDragging] = useState(false);
   const [uploadQueue, setUploadQueue] = useState<UploadingFile[]>([]);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -93,7 +95,12 @@ export default function DocumentSidebar({
         continue;
       }
 
-      const tempId = `${Date.now()}-${file.name}`;
+      if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
+        setErrorBanner(`"${file.name}" is larger than ${MAX_UPLOAD_MB} MB.`);
+        continue;
+      }
+
+      const tempId = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
       const newUpload: UploadingFile = {
         id: tempId,
         name: file.name,
@@ -130,6 +137,10 @@ export default function DocumentSidebar({
           setUploadQueue((prev) => prev.filter((item) => item.id !== tempId));
         }, 3000);
       } catch (err: unknown) {
+        if (err instanceof ApiError && err.status === 401) {
+          expireSession();
+          return;
+        }
         const message = err instanceof Error ? err.message : "Upload failed";
         setUploadQueue((prev) =>
           prev.map((item) =>
@@ -142,8 +153,13 @@ export default function DocumentSidebar({
     }
   };
 
-  const handleDelete = async (e: React.MouseEvent, docId: string) => {
+  const handleDelete = async (
+    e: React.MouseEvent,
+    docId: string,
+    filename: string
+  ) => {
     e.stopPropagation();
+    if (!window.confirm(`Delete "${filename}"? This cannot be undone.`)) return;
     try {
       await deleteDocument(docId, token);
       if (selectedDocId === docId) {
@@ -151,6 +167,10 @@ export default function DocumentSidebar({
       }
       onDocumentsChange();
     } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 401) {
+        expireSession();
+        return;
+      }
       setErrorBanner(err instanceof Error ? err.message : "Failed to delete document");
     }
   };
@@ -160,6 +180,8 @@ export default function DocumentSidebar({
     await onDocumentsChange();
     setTimeout(() => setIsRefreshing(false), 500);
   };
+
+  const readyCount = documents.filter((d) => d.status === "ready").length;
 
   const formatFileSize = (bytes: number) => {
     if (bytes < 1024) return `${bytes} B`;
@@ -180,7 +202,7 @@ export default function DocumentSidebar({
               Knowledge Base
             </h2>
             <p className="text-xs text-slate-400 mt-1">
-              {documents.length} {documents.length === 1 ? "document" : "documents"} indexed
+              {readyCount} {readyCount === 1 ? "document" : "documents"} indexed
             </p>
           </div>
         </div>
@@ -268,7 +290,16 @@ export default function DocumentSidebar({
                   {item.status === "uploading" && `${item.progress}%`}
                   {item.status === "processing" && "Indexing..."}
                   {item.status === "ready" && "Done"}
-                  {item.status === "error" && "Error"}
+                  {item.status === "error" && (
+                    <button
+                      onClick={() =>
+                        setUploadQueue((prev) => prev.filter((q) => q.id !== item.id))
+                      }
+                      className="text-red-400 hover:text-red-300"
+                    >
+                      Dismiss
+                    </button>
+                  )}
                 </span>
               </div>
               {/* Progress bar */}
@@ -285,7 +316,7 @@ export default function DocumentSidebar({
                 />
               </div>
               {item.errorMessage && (
-                <div className="text-[11px] text-red-400 mt-1 truncate">
+                <div className="text-[11px] text-red-400 mt-1 break-words">
                   {item.errorMessage}
                 </div>
               )}
@@ -343,8 +374,21 @@ export default function DocumentSidebar({
             return (
               <div
                 key={doc.document_id}
-                onClick={() => onSelectDoc(doc.document_id)}
-                className={`group relative p-2.5 rounded-lg border transition-all cursor-pointer flex flex-col gap-1.5 ${
+                role="button"
+                tabIndex={doc.status === "ready" ? 0 : -1}
+                aria-pressed={isSelected}
+                aria-disabled={doc.status !== "ready"}
+                onClick={() => doc.status === "ready" && onSelectDoc(doc.document_id)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget || doc.status !== "ready") return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelectDoc(doc.document_id);
+                  }
+                }}
+                className={`group relative p-2.5 rounded-lg border transition-all ${
+                  doc.status === "ready" ? "cursor-pointer" : "cursor-default"
+                } flex flex-col gap-1.5 ${
                   isSelected
                     ? "bg-indigo-600/20 border-indigo-500/50 shadow-sm ring-1 ring-indigo-500/30"
                     : "bg-slate-800/40 border-slate-800/60 hover:border-slate-700 hover:bg-slate-800/80"
@@ -361,17 +405,17 @@ export default function DocumentSidebar({
                     </span>
                   </div>
                   <button
-                    onClick={(e) => handleDelete(e, doc.document_id)}
+                    onClick={(e) => handleDelete(e, doc.document_id, doc.filename)}
                     title="Delete document"
                     aria-label="Delete document"
-                    className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-red-950/60 hover:text-red-400 text-slate-400 transition-all shrink-0"
+                    className="md:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 rounded hover:bg-red-950/60 hover:text-red-400 text-slate-400 transition-all shrink-0"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
 
                 <div className="flex items-center justify-between text-[11px] text-slate-400 mt-0.5">
-                  {/* Status Indicator */}
+  {/* Status Indicator */}
                   <div className="flex items-center gap-1.5">
                     {doc.status === "ready" && (
                       <span className="flex items-center gap-1 text-emerald-400">
@@ -400,6 +444,11 @@ export default function DocumentSidebar({
                     </span>
                   )}
                 </div>
+                {doc.status === "failed" && doc.error_message && (
+                  <p className="text-[11px] text-red-300/90 break-words">
+                    {doc.error_message}
+                  </p>
+                )}
               </div>
             );
           })

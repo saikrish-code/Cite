@@ -7,12 +7,13 @@ Provides:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,7 +25,7 @@ from app.models.document import Document
 from app.models.user import User
 from app.schemas.chat import ChatHistoryEntry, ChatRequest
 from app.services.document_store import chat_store
-from app.services.llm import get_llm_client
+from app.services.llm import describe_llm_error, get_llm_client
 from app.services.rag import RAGService
 from app.services.vector_store import ChromaVectorStore
 
@@ -73,7 +74,7 @@ async def _sse_event_generator(
     """
     try:
         llm_client = get_llm_client()
-        vector_store = ChromaVectorStore()
+        vector_store = await asyncio.to_thread(ChromaVectorStore)
         rag_service = RAGService(
             vector_store=vector_store,
             llm_client=llm_client,
@@ -121,7 +122,7 @@ async def _sse_event_generator(
 
     except Exception as exc:
         logger.exception("SSE streaming error for query: %s", query)
-        error_data = json.dumps({"detail": str(exc)})
+        error_data = json.dumps({"detail": describe_llm_error(exc)})
         yield f"event: error\ndata: {error_data}\n\n"
 
 
@@ -163,7 +164,7 @@ async def chat_stream(
     )
     if request.document_id:
         hist_stmt = hist_stmt.where(ChatMessage.document_id == request.document_id)
-        
+
     hist_res = await db.execute(hist_stmt.limit(5))
     records = hist_res.scalars().all()
     # Reverse to chronological order
@@ -206,8 +207,8 @@ async def chat_stream(
 async def get_chat_history(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[AsyncSession, Depends(get_db)],
-    limit: int = 20,
-    offset: int = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ) -> list[ChatHistoryEntry]:
     """Retrieve user-scoped chat history with pagination."""
     stmt = (

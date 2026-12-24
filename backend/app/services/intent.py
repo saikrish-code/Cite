@@ -3,8 +3,7 @@
 import json
 import logging
 import re
-from enum import Enum
-from typing import Any
+from enum import StrEnum
 
 from app.schemas.chat import ChatHistoryEntry
 from app.services.llm import BaseLLMClient, get_llm_client
@@ -12,7 +11,7 @@ from app.services.llm import BaseLLMClient, get_llm_client
 logger = logging.getLogger(__name__)
 
 
-class IntentCategory(str, Enum):
+class IntentCategory(StrEnum):
     CONVERSATIONAL = "CONVERSATIONAL"
     RESEARCH = "RESEARCH"
     AMBIGUOUS = "AMBIGUOUS"
@@ -39,6 +38,14 @@ Return ONLY valid JSON in this format:
 }
 
 Do not answer the user's question. Only classify the intent. Do not output markdown code blocks, just raw JSON."""
+
+
+# Plain pleasantries need no LLM call to classify
+SMALL_TALK_PATTERN = re.compile(
+    r"(hi|hey|hello|hiya|good (morning|afternoon|evening)|thanks|thank you|"
+    r"thanks a lot|thank you so much|bye|goodbye)( there)?[\s!.,]*",
+    re.IGNORECASE,
+)
 
 
 class IntentClassifier:
@@ -69,16 +76,16 @@ class IntentClassifier:
             cleaned = re.sub(r"```json\s*", "", raw_response, flags=re.IGNORECASE)
             cleaned = re.sub(r"```\s*", "", cleaned)
             cleaned = cleaned.strip()
-            
+
             data = json.loads(cleaned)
             intent_str = data.get("intent", "").upper()
-            
+
             if intent_str in [i.value for i in IntentCategory]:
                 return IntentCategory(intent_str)
-            
+
             logger.warning("Unrecognized intent '%s', defaulting to RESEARCH.", intent_str)
             return IntentCategory.RESEARCH
-            
+
         except Exception as e:
             logger.warning("Failed to parse intent JSON: %s. Response was: %s", e, raw_response)
             return IntentCategory.RESEARCH
@@ -87,6 +94,8 @@ class IntentClassifier:
         self, query: str, history: list[ChatHistoryEntry] | None = None
     ) -> IntentCategory:
         """Synchronously classify intent."""
+        if SMALL_TALK_PATTERN.fullmatch(query.strip()):
+            return IntentCategory.CONVERSATIONAL
         user_prompt = self._build_prompt(query, history)
         try:
             response = self.llm_client.generate(
@@ -101,6 +110,8 @@ class IntentClassifier:
         self, query: str, history: list[ChatHistoryEntry] | None = None
     ) -> IntentCategory:
         """Asynchronously classify intent."""
+        if SMALL_TALK_PATTERN.fullmatch(query.strip()):
+            return IntentCategory.CONVERSATIONAL
         user_prompt = self._build_prompt(query, history)
         try:
             response = await self.llm_client.agenerate(

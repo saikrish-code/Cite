@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { LogOut, User as UserIcon, ShieldCheck } from "lucide-react";
+import { LogOut, ShieldCheck } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 
 export default function UserMenu() {
@@ -30,6 +30,8 @@ export default function UserMenu() {
         onClick={() => setIsOpen((prev) => !prev)}
         className="flex items-center gap-2 p-1.5 rounded-xl hover:bg-slate-800/80 border border-slate-800 transition-colors"
         title="Account Menu"
+        aria-haspopup="true"
+        aria-expanded={isOpen}
       >
         <div className="h-6 w-6 rounded-lg bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 font-semibold text-xs flex items-center justify-center">
           {initial}

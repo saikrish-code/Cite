@@ -7,7 +7,7 @@ from typing import Annotated
 
 import jwt
 from fastapi import Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,20 +17,19 @@ from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
-oauth2_scheme = OAuth2PasswordBearer(
-    tokenUrl="/api/v1/auth/login",
-    auto_error=True,
-)
+bearer_scheme = HTTPBearer(auto_error=False)
 
 
 async def get_current_user(
-    token: Annotated[str, Depends(oauth2_scheme)],
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(bearer_scheme)
+    ],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> User:
     """Validate JWT access token and return the currently authenticated user.
 
     Args:
-        token: Bearer JWT token from Authorization header.
+        credentials: Bearer JWT token from Authorization header.
         db: Scoped database session.
 
     Returns:
@@ -45,13 +44,17 @@ async def get_current_user(
         headers={"WWW-Authenticate": "Bearer"},
     )
 
+    if credentials is None:
+        raise credentials_exception
+
     try:
-        payload = decode_access_token(token)
-        user_id: str | None = payload.get("sub")
-        if not user_id:
-            raise credentials_exception
-    except (jwt.PyJWTError, Exception) as exc:
+        payload = decode_access_token(credentials.credentials)
+    except jwt.PyJWTError as exc:
         logger.debug("JWT decode failure: %s", exc)
+        raise credentials_exception from exc
+
+    user_id: str | None = payload.get("sub")
+    if not user_id:
         raise credentials_exception
 
     stmt = select(User).where(User.id == user_id)

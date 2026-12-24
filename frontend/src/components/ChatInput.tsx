@@ -34,10 +34,7 @@ export default function ChatInput({
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (isStreaming) {
-      onStopStreaming();
-      return;
-    }
+    if (isStreaming) return; // Keep the draft; the stop button ends the answer
     const trimmed = input.trim();
     if (!trimmed || disabled) return;
 
@@ -49,7 +46,8 @@ export default function ChatInput({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey) {
+    // Enter also confirms text in input methods such as Japanese or Hindi
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       handleSubmit();
     }
@@ -81,6 +79,7 @@ export default function ChatInput({
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKeyDown}
             disabled={disabled}
+            aria-label="Your question"
             placeholder={
               activeDocName
                 ? `Ask anything about ${activeDocName}...`

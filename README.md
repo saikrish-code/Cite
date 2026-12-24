@@ -98,7 +98,7 @@ pip install -r backend/requirements.txt
 
 # Copy and configure environment variables
 cp .env.example .env
-# Edit .env — at minimum, set a valid LLM API key (see Configuration below)
+# Runs as is in demo mode. For written answers, set LLM_PROVIDER and its API key.
 
 # Start the FastAPI server
 cd backend && uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
@@ -196,14 +196,11 @@ Copy `.env.example` to `.env` and configure the variables below. The backend loa
 | `JWT_ALGORITHM` | JWT signing algorithm | `HS256` | No |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Token expiration in minutes | `60` | No |
 
-### Database (PostgreSQL)
+### Database
 
 | Variable | Description | Default | Required |
 | :--- | :--- | :--- | :--- |
-| `DATABASE_URL` | Async PostgreSQL connection string | `postgresql+asyncpg://postgres:postgrespassword@localhost:5432/citerag` | **Yes** |
-| `POSTGRES_USER` | PostgreSQL username | `postgres` | No |
-| `POSTGRES_PASSWORD` | PostgreSQL password | `postgrespassword` | No |
-| `POSTGRES_DB` | Database name | `citerag` | No |
+| `DATABASE_URL` | SQLite or PostgreSQL connection string | `sqlite+aiosqlite:///./citerag.db` | No |
 
 ### ChromaDB
 
@@ -211,7 +208,7 @@ Copy `.env.example` to `.env` and configure the variables below. The backend loa
 | :--- | :--- | :--- | :--- |
 | `CHROMA_PERSIST_DIRECTORY` | Local fallback storage path | `./chroma_data` | No |
 | `CHROMA_COLLECTION_NAME` | Vector collection name | `citerag_chunks` | No |
-| `CHROMA_SERVER_HOST` | ChromaDB server hostname | `localhost` | No |
+| `CHROMA_SERVER_HOST` | ChromaDB server hostname (`localhost` uses the local directory instead) | `localhost` | No |
 | `CHROMA_SERVER_PORT` | ChromaDB server port | `8001` | No |
 
 ### Embeddings & Reranking
@@ -226,17 +223,18 @@ Copy `.env.example` to `.env` and configure the variables below. The backend loa
 
 | Variable | Description | Default | Required |
 | :--- | :--- | :--- | :--- |
-| `LLM_PROVIDER` | Active provider: `openai`, `anthropic`, `ollama`, or `mock` | `openai` | No |
+| `LLM_PROVIDER` | Active provider: `openai`, `anthropic`, `gemini`, `ollama`, or `mock` | `mock` | No |
 | `LLM_TEMPERATURE` | Generation temperature | `0.0` | No |
-| `LLM_MAX_TOKENS` | Max generation tokens | `1024` | No |
+| `LLM_MAX_TOKENS` | Max generation tokens | `4096` | No |
 | `OPENAI_API_KEY` | OpenAI (or compatible) API key | — | **Yes** if provider is `openai` |
 | `OPENAI_MODEL` | OpenAI model name | `gpt-4o-mini` | No |
 | `OPENAI_BASE_URL` | Custom base URL (e.g., for Groq compatibility) | — | No |
 | `ANTHROPIC_API_KEY` | Anthropic API key | — | **Yes** if provider is `anthropic` |
-| `ANTHROPIC_MODEL` | Anthropic model name | `claude-3-5-sonnet-20241022` | No |
+| `ANTHROPIC_MODEL` | Anthropic model name | `claude-sonnet-5-6` | No |
 | `OLLAMA_BASE_URL` | Ollama server URL | `http://localhost:11434` | No |
 | `OLLAMA_MODEL` | Ollama model name | `llama3.2` | No |
-| `GEMINI_API_KEY` | Google Gemini API key | — | No |
+| `GEMINI_API_KEY` | Google Gemini API key | — | **Yes** if provider is `gemini` |
+| `GEMINI_MODEL` | Gemini model name | `gemini-helium` | No |
 
 ### Frontend
 
@@ -253,7 +251,7 @@ Copy `.env.example` to `.env` and configure the variables below. The backend loa
 Create an account via the web UI or the API:
 
 ```bash
-curl -X POST http://localhost:8000/api/v1/auth/register \
+curl -X POST http://localhost:8000/api/v1/auth/signup \
   -H "Content-Type: application/json" \
   -d '{"email": "user@example.com", "password": "securepassword"}'
 ```
@@ -271,13 +269,13 @@ Supported formats: `.pdf`, `.docx`, `.txt` (max 50 MB).
 ### 3. Ask questions with citations
 
 ```bash
-curl -N http://localhost:8000/api/v1/chat/completions \
+curl -N http://localhost:8000/api/v1/chat \
   -H "Authorization: Bearer <your-jwt-token>" \
   -H "Content-Type: application/json" \
-  -d '{"query": "What methodology did the authors use?", "document_ids": ["<doc-id>"]}'
+  -d '{"query": "What methodology did the authors use?", "document_id": "<doc-id>"}'
 ```
 
-The response streams SSE events: `token` (answer text), `citations` (source metadata with page numbers), and `done` (latency metrics).
+The response streams SSE events: `token` (answer text), `citations` (source metadata with page numbers), `done` (the full answer), or `error`.
 
 ---
 
@@ -288,13 +286,13 @@ All endpoints are prefixed with `/api/v1`. Interactive Swagger docs are availabl
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `GET` | `/health` | Liveness check (status, version, environment, timestamp) |
-| `POST` | `/api/v1/auth/register` | Register a new user account |
-| `POST` | `/api/v1/auth/token` | OAuth2 password login → JWT access token |
+| `POST` | `/api/v1/auth/signup` | Register a new user account |
+| `POST` | `/api/v1/auth/login` | Email and password login → JWT access token |
 | `GET` | `/api/v1/auth/me` | Get current authenticated user |
 | `POST` | `/api/v1/documents/upload` | Upload and ingest a document (PDF/DOCX/TXT) |
 | `GET` | `/api/v1/documents` | List the authenticated user's documents |
 | `DELETE` | `/api/v1/documents/{doc_id}` | Delete a document and its vector embeddings |
-| `POST` | `/api/v1/chat/completions` | Query documents via SSE-streamed Q&A with citations |
+| `POST` | `/api/v1/chat` | Query documents via SSE-streamed Q&A with citations |
 
 See [docs/api.md](docs/api.md) for detailed request/response schemas.
 
@@ -446,11 +444,12 @@ The [CI workflow](.github/workflows/ci.yml) runs on every push/PR to `main`:
 | :--- | :--- | :--- |
 | `ConnectionRefusedError` on port 5432 | PostgreSQL is not running | Run `docker compose up -d postgres` or start your local PostgreSQL service |
 | `ConnectionRefusedError` on port 8001 | ChromaDB is not running | Run `docker compose up -d chroma` |
-| `OPENAI_API_KEY` error on startup | Missing or empty API key | Set a valid key in `.env` or switch `LLM_PROVIDER` to `ollama` or `mock` |
+| `OPENAI_API_KEY is not set` in chat | Missing or empty API key | Set a valid key in `backend/.env` or `.env` or switch `LLM_PROVIDER` to `ollama` or `mock` |
 | `ModuleNotFoundError: torchcodec` | Torch codec compatibility issue on Windows | Already handled in `main.py` — ensure you're using the project's entry point |
 | Embedding model download hangs | First-run model download from Hugging Face Hub | Wait for the ~90 MB `BAAI/bge-small-en-v1.5` model to download; subsequent starts are instant |
 | Upload rejected | File exceeds 50 MB or unsupported extension | Supported: `.pdf`, `.docx`, `.txt`. Max size: 50 MB (configurable via `MAX_UPLOAD_SIZE_MB`) |
-| `alembic upgrade head` fails | `DATABASE_URL` not set or database unreachable | Verify `DATABASE_URL` in `.env` and ensure PostgreSQL is running |
+| `alembic upgrade head` fails | `DATABASE_URL` not set or database unreachable | Verify `DATABASE_URL` in `.env` and, if you use PostgreSQL, that it is running |
+| `An Application Control policy has blocked this file` | Windows blocks the unsigned `python.exe` that `uv venv` creates | Create the environment with `py -m venv .venv` from a python.org install instead |
 | Frontend can't reach backend | Incorrect `NEXT_PUBLIC_API_URL` | Set to `http://localhost:8000/api/v1` in `frontend/.env.local` |
 
 ---

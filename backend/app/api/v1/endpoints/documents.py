@@ -8,12 +8,20 @@ Provides:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    UploadFile,
+    status,
+)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -87,7 +95,7 @@ async def _read_and_validate_size(file: UploadFile) -> bytes:
 
     if len(content) > settings.max_upload_bytes:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=413,
             detail=(
                 f"File size ({len(content) / (1024 * 1024):.1f} MB) exceeds "
                 f"maximum allowed size ({settings.MAX_UPLOAD_SIZE_MB} MB)."
@@ -102,20 +110,47 @@ async def _update_document_status_db(
     status_str: str,
     chunk_count: int = 0,
     error_message: str | None = None,
-) -> None:
-    """Update document status directly in database from background task."""
+) -> bool:
+    """Update document status from a background task.
+
+    Returns:
+        bool: False if the document no longer exists, True otherwise.
+    """
     try:
         async with AsyncSessionLocal() as session:
             stmt = select(Document).where(Document.id == document_id)
             res = await session.execute(stmt)
             doc = res.scalar_one_or_none()
-            if doc:
-                doc.status = status_str
-                doc.chunk_count = chunk_count
-                doc.error_message = error_message
-                await session.commit()
+            if doc is None:
+                return False
+            doc.status = status_str
+            doc.chunk_count = chunk_count
+            doc.error_message = error_message
+            await session.commit()
     except Exception as exc:
         logger.exception("Failed to update database status for doc %s: %s", document_id, exc)
+    return True
+
+
+def _ingest_sync(
+    file_bytes: bytes, filename: str, document_id: str, user_id: str
+) -> list[str]:
+    """Parse, chunk, embed and index a document. CPU-bound: run in a thread."""
+    chunks = IngestionService().ingest(file_bytes, filename)
+    if not chunks:
+        return []
+    return ChromaVectorStore().add_chunks(
+        chunks=chunks,
+        document_id=document_id,
+        user_id=user_id,
+    )
+
+
+def _delete_chunks_sync(document_id: str, user_id: str) -> int:
+    """Delete a document's vector chunks. Blocking: run in a thread."""
+    return ChromaVectorStore().delete_by_document(
+        document_id=document_id, user_id=user_id
+    )
 
 
 async def _background_ingest(
@@ -135,13 +170,12 @@ async def _background_ingest(
         user_id: Owner user ID.
     """
     try:
-        ingestion_service = IngestionService()
-        vector_store = ChromaVectorStore()
+        # Off the event loop, so other requests keep working during ingestion
+        chunk_ids = await asyncio.to_thread(
+            _ingest_sync, file_bytes, filename, document_id, user_id
+        )
 
-        # Parse and chunk
-        chunks = ingestion_service.ingest(file_bytes, filename)
-
-        if not chunks:
+        if not chunk_ids:
             err = "No text content could be extracted from the document."
             await _update_document_status_db(document_id, "failed", error_message=err)
             document_store.update_status(
@@ -151,14 +185,14 @@ async def _background_ingest(
             )
             return
 
-        # Embed and index with strict user_id tag
-        chunk_ids = vector_store.add_chunks(
-            chunks=chunks,
-            document_id=document_id,
-            user_id=user_id,
+        still_exists = await _update_document_status_db(
+            document_id, "ready", chunk_count=len(chunk_ids)
         )
+        if not still_exists:
+            # Deleted while indexing: do not leave its text searchable
+            await asyncio.to_thread(_delete_chunks_sync, document_id, user_id)
+            return
 
-        await _update_document_status_db(document_id, "ready", chunk_count=len(chunk_ids))
         document_store.update_status(
             document_id=document_id,
             status="ready",
@@ -214,8 +248,9 @@ async def upload_document(
     file_bytes = await _read_and_validate_size(file)
 
     document_id = str(uuid.uuid4())
-    filename = file.filename or "unknown"
-    _, ext = os.path.splitext(filename)
+    stem, ext = os.path.splitext(os.path.basename(file.filename or "unknown"))
+    # The database column holds 255 characters
+    filename = stem[: 255 - len(ext)] + ext
 
     # Persist in Database
     doc_record = Document(
@@ -279,6 +314,7 @@ async def list_documents(
             filename=r.filename,
             status=r.status,
             chunk_count=r.chunk_count,
+            error_message=r.error_message,
             user_id=r.user_id,
             created_at=r.created_at,
         )
@@ -328,11 +364,10 @@ async def delete_document(
     # Delete vector chunks strictly matching document_id AND user_id
     chunks_deleted = 0
     try:
-        vector_store = ChromaVectorStore()
-        chunks_deleted = vector_store.delete_by_document(
-            document_id=document_id, user_id=current_user.id
+        chunks_deleted = await asyncio.to_thread(
+            _delete_chunks_sync, document_id, current_user.id
         )
-    except Exception as exc:
+    except Exception:
         logger.exception("Failed to delete vector chunks for document %s", document_id)
 
     # Delete from document store and DB

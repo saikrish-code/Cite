@@ -31,6 +31,7 @@ export interface DocumentItem {
   filename: string;
   status: "processing" | "ready" | "failed";
   chunk_count: number;
+  error_message?: string | null;
   user_id: string;
   created_at: string;
 }
@@ -87,11 +88,87 @@ export interface ChatStreamCallbacks {
     retrievalMetrics?: RetrievalMetrics | null
   ) => void;
   onDone: (query: string, fullAnswer: string) => void;
-  onError: (error: string) => void;
+  onError: (error: string, status?: number) => void;
 }
 
-const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
+const API_PREFIX = "/api/v1";
+
+/** Accept the backend URL with or without a trailing slash or the API prefix. */
+function resolveApiBaseUrl(configured: string | undefined): string {
+  const url = (configured || "http://localhost:8000").trim().replace(/\/+$/, "");
+  return url.endsWith(API_PREFIX) ? url : `${url}${API_PREFIX}`;
+}
+
+export const API_BASE_URL = resolveApiBaseUrl(process.env.NEXT_PUBLIC_API_URL);
+
+/** A failed API call. `status` is 0 when the backend could not be reached. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
+
+const UNREACHABLE_MESSAGE = `Cannot reach the backend at ${API_BASE_URL}. Make sure it is running.`;
+
+/** FastAPI sends `detail` as a string, or as a list for validation errors. */
+function readErrorDetail(body: string, fallback: string): string {
+  try {
+    const { detail } = JSON.parse(body);
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) {
+      const messages = detail
+        .map((item) => String(item?.msg ?? "").replace(/^Value error, /, ""))
+        .filter(Boolean);
+      if (messages.length > 0) return messages.join(" ");
+    }
+  } catch {
+    // Not JSON, for example a proxy error page
+  }
+  return fallback;
+}
+
+/** Call the backend, turning every failure into an ApiError. */
+async function request(
+  path: string,
+  init: RequestInit = {},
+  token?: string | null
+): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (!headers.has("Accept")) headers.set("Accept", "application/json");
+  if (init.body) headers.set("Content-Type", "application/json");
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, { ...init, headers });
+  } catch (err) {
+    if (init.signal?.aborted) throw err;
+    throw new ApiError(UNREACHABLE_MESSAGE, 0);
+  }
+  if (!response.ok) {
+    const body = await response.text().catch(() => "");
+    throw new ApiError(
+      readErrorDetail(body, `Request failed with status ${response.status}.`),
+      response.status
+    );
+  }
+  return response;
+}
+
+export interface HealthStatus {
+  status: string;
+  llm_provider?: string;
+  llm_ready?: boolean;
+}
+
+/** Fetch backend health, including whether an LLM is configured. */
+export async function getHealth(): Promise<HealthStatus> {
+  return (await request("/health")).json();
+}
 
 /**
  * Register a new user account with email and password.
@@ -101,17 +178,10 @@ export async function registerUser(
   password: string,
   fullName?: string
 ): Promise<AuthResponse> {
-  const response = await fetch(`${API_BASE_URL}/auth/signup`, {
+  const response = await request("/auth/signup", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ email, password, full_name: fullName }),
   });
-
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.detail || `Registration failed with status ${response.status}`);
-  }
-
   return response.json();
 }
 
@@ -122,17 +192,10 @@ export async function loginUser(
   email: string,
   password: string
 ): Promise<AuthResponse> {
-  const response = await fetch(`${API_BASE_URL}/auth/login`, {
+  const response = await request("/auth/login", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ email, password }),
   });
-
-  if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    throw new Error(errorData.detail || `Login failed with status ${response.status}`);
-  }
-
   return response.json();
 }
 
@@ -140,19 +203,7 @@ export async function loginUser(
  * Fetch profile for current authenticated user.
  */
 export async function getCurrentUser(token: string): Promise<User> {
-  const response = await fetch(`${API_BASE_URL}/auth/me`, {
-    method: "GET",
-    headers: {
-      Accept: "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-  });
-
-  if (!response.ok) {
-    throw new Error(`Authentication token invalid or expired (${response.status})`);
-  }
-
-  return response.json();
+  return (await request("/auth/me", {}, token)).json();
 }
 
 /**
@@ -191,17 +242,13 @@ export function uploadDocument(
           reject(new Error("Failed to parse upload response JSON."));
         }
       } else {
-        try {
-          const errorData = JSON.parse(xhr.responseText);
-          reject(new Error(errorData.detail || `Upload failed with status ${xhr.status}`));
-        } catch {
-          reject(new Error(`Upload failed with HTTP ${xhr.status}: ${xhr.statusText}`));
-        }
+        const fallback = `Upload failed with status ${xhr.status}.`;
+        reject(new ApiError(readErrorDetail(xhr.responseText, fallback), xhr.status));
       }
     };
 
     xhr.onerror = () => {
-      reject(new Error("Network error during document upload."));
+      reject(new ApiError(UNREACHABLE_MESSAGE, 0));
     };
 
     const formData = new FormData();
@@ -214,22 +261,7 @@ export function uploadDocument(
  * Fetch the list of tracked documents belonging to the authenticated user.
  */
 export async function listDocuments(token?: string | null): Promise<DocumentItem[]> {
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`${API_BASE_URL}/documents`, {
-    method: "GET",
-    headers,
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Failed to list documents (${response.status}): ${errorText}`);
-  }
-
-  const data = await response.json();
+  const data = await (await request("/documents", {}, token)).json();
   return data.documents || [];
 }
 
@@ -240,20 +272,11 @@ export async function deleteDocument(
   documentId: string,
   token?: string | null
 ): Promise<void> {
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  const response = await fetch(`${API_BASE_URL}/documents/${documentId}`, {
-    method: "DELETE",
-    headers,
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Failed to delete document (${response.status}): ${errorText}`);
-  }
+  await request(
+    `/documents/${encodeURIComponent(documentId)}`,
+    { method: "DELETE" },
+    token
+  );
 }
 
 /**
@@ -264,62 +287,35 @@ export async function getChatHistory(
   limit: number = 20,
   offset: number = 0
 ): Promise<ChatHistoryEntry[]> {
-  const headers: Record<string, string> = { Accept: "application/json" };
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
-  const url = `${API_BASE_URL}/chat/history?limit=${limit}&offset=${offset}`;
-  const response = await fetch(url, {
-    method: "GET",
-    headers,
-  });
-
-  if (!response.ok) {
-    throw new Error(`Failed to fetch chat history (${response.status})`);
-  }
-
-  return response.json();
+  const path = `/chat/history?limit=${limit}&offset=${offset}`;
+  return (await request(path, {}, token)).json();
 }
 
 /**
  * Stream a chat response using Server-Sent Events (SSE) with user isolation.
  */
 export async function streamChat(
-  request: ChatRequest,
+  chatRequest: ChatRequest,
   callbacks: ChatStreamCallbacks,
   token?: string | null,
   signal?: AbortSignal
 ): Promise<void> {
-  const url = `${API_BASE_URL}/chat`;
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Accept: "text/event-stream",
-  };
-  if (token) {
-    headers["Authorization"] = `Bearer ${token}`;
-  }
-
   let response: Response;
   try {
-    response = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(request),
-      signal,
-    });
+    response = await request(
+      "/chat",
+      {
+        method: "POST",
+        headers: { Accept: "text/event-stream" },
+        body: JSON.stringify(chatRequest),
+        signal,
+      },
+      token
+    );
   } catch (err: unknown) {
-    if (signal?.aborted) {
-      return;
-    }
-    callbacks.onError(err instanceof Error ? err.message : "Failed to connect to chat API.");
-    return;
-  }
-
-  if (!response.ok) {
-    const errBody = await response.text();
-    callbacks.onError(`Chat error (${response.status}): ${errBody || response.statusText}`);
+    if (signal?.aborted) return;
+    const failure = err as ApiError;
+    callbacks.onError(failure.message, failure.status);
     return;
   }
 
@@ -332,6 +328,7 @@ export async function streamChat(
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
   let currentEvent = "";
+  let finished = false;
 
   try {
     while (true) {
@@ -367,8 +364,10 @@ export async function streamChat(
                 data.retrieval_metrics || null
               );
             } else if (currentEvent === "done") {
-              callbacks.onDone(data.query || request.query, data.answer || "");
+              finished = true;
+              callbacks.onDone(data.query || chatRequest.query, data.answer || "");
             } else if (currentEvent === "error") {
+              finished = true;
               callbacks.onError(data.detail || "Server error occurred during streaming.");
             }
           } catch {
@@ -377,10 +376,13 @@ export async function streamChat(
         }
       }
     }
-  } catch (err: unknown) {
-    if (signal?.aborted) {
+    if (!finished && !signal?.aborted) {
+      callbacks.onError("The connection closed before the answer was complete.");
+    }
+  } catch {
+    if (signal?.aborted || finished) {
       return;
     }
-    callbacks.onError(err instanceof Error ? err.message : "Stream reading interrupted.");
+    callbacks.onError("The connection was lost before the answer was complete.");
   }
 }
