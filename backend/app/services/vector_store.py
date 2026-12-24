@@ -402,3 +402,12 @@ class ChromaVectorStore(BaseVectorStore):
                 )
             )
         return results
+
+
+def get_vector_store() -> BaseVectorStore:
+    """Return the vector store selected by settings.VECTOR_STORE."""
+    if settings.VECTOR_STORE == "postgres":
+        from app.services.pg_vector_store import PgVectorStore
+
+        return PgVectorStore()
+    return ChromaVectorStore()

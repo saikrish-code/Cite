@@ -1,0 +1,29 @@
+# Backend image for Vercel. Local Docker and docker-compose use Dockerfile instead.
+FROM python:3.11-slim
+
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1 HF_HOME=/opt/huggingface
+
+# CPU-only PyTorch keeps the image several GB smaller
+RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+COPY requirements-vercel.txt .
+RUN pip install --no-cache-dir -r requirements-vercel.txt
+
+# Ship the models in the image so a cold start downloads nothing
+RUN python -c "from sentence_transformers import CrossEncoder, SentenceTransformer; \
+SentenceTransformer('BAAI/bge-small-en-v1.5'); \
+CrossEncoder('cross-encoder/ms-marco-MiniLM-L-6-v2')"
+
+COPY app ./app
+COPY scripts/start_vercel.py ./start_vercel.py
+
+ENV HF_HUB_OFFLINE=1 \
+    VECTOR_STORE=postgres \
+    INGEST_INLINE=true \
+    MAX_UPLOAD_SIZE_MB=4 \
+    LLM_PROVIDER=openai \
+    OPENAI_BASE_URL=https://api.groq.com/openai/v1 \
+    OPENAI_MODEL=openai/gpt-oss-120b
+
+EXPOSE 80
+CMD ["python", "start_vercel.py"]

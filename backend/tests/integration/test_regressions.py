@@ -249,3 +249,49 @@ def test_damaged_file_has_readable_error(filename: str) -> None:
 
     with pytest.raises(ValueError, match="could not be opened"):
         get_parser(filename).parse(b"not a real document", filename)
+
+
+async def test_inline_ingestion_returns_final_status(
+    async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Hosts that pause after replying need the file indexed before the reply."""
+    monkeypatch.setattr(settings, "INGEST_INLINE", True)
+    headers, _ = await _sign_up(async_client)
+    for name, body, expected in (
+        ("ok.txt", b"Readable text about Orion.", "ready"),
+        ("bad.pdf", b"not a pdf", "failed"),
+    ):
+        res = await async_client.post(
+            "/api/v1/documents/upload",
+            headers=headers,
+            files={"file": (name, io.BytesIO(body), "application/octet-stream")},
+        )
+        assert res.json()["status"] == expected
+
+
+async def test_recent_upload_survives_another_instance_starting(
+    async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "INGEST_INLINE", True)
+    headers, user_id = await _sign_up(async_client)
+    async with AsyncSessionLocal() as session:
+        session.add(Document(id="d1", user_id=user_id, filename="a.pdf"))
+        await session.commit()
+
+    await _fail_interrupted_documents()
+
+    res = await async_client.get("/api/v1/documents", headers=headers)
+    assert res.json()["documents"][0]["status"] == "processing"
+
+
+def test_postgres_store_needs_postgres_and_rejects_unknown_filters() -> None:
+    from app.services.pg_vector_store import _where
+
+    with pytest.raises(ValidationError, match="needs a Postgres"):
+        Settings(_env_file=None, VECTOR_STORE="postgres")
+    assert _where({"user_id": "u", "document_id": None}) == (
+        "WHERE user_id = :user_id",
+        {"user_id": "u"},
+    )
+    with pytest.raises(ValueError, match="Unsupported"):
+        _where({"$or": []})

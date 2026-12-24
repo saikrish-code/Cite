@@ -20,6 +20,7 @@ class HealthResponse(BaseModel):
     llm_ready: bool = Field(
         default=True, description="False if the provider's API key is missing"
     )
+    max_upload_mb: int = Field(default=50, description="Largest accepted upload in MB")
     timestamp: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         description="UTC timestamp of the health check evaluation",

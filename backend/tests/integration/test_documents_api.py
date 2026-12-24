@@ -258,7 +258,7 @@ class TestDocumentDelete:
         await _add_test_doc("del-doc-1", filename="paper.pdf", user_id="test-user-id")
 
         with patch(
-            "app.api.v1.endpoints.documents.ChromaVectorStore"
+            "app.api.v1.endpoints.documents.get_vector_store"
         ) as MockVectorStore:
             mock_instance = MagicMock()
             mock_instance.delete_by_document.return_value = 5
@@ -287,7 +287,7 @@ class TestDocumentDelete:
         await _add_test_doc("err-doc", filename="broken.pdf", user_id="test-user-id")
 
         with patch(
-            "app.api.v1.endpoints.documents.ChromaVectorStore"
+            "app.api.v1.endpoints.documents.get_vector_store"
         ) as MockVectorStore:
             mock_instance = MagicMock()
             mock_instance.delete_by_document.side_effect = RuntimeError("ChromaDB down")

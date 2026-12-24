@@ -8,6 +8,7 @@ import asyncio
 import logging
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -27,10 +28,15 @@ logger = logging.getLogger(__name__)
 
 async def _fail_interrupted_documents() -> None:
     """Mark documents whose ingestion was cut off by a restart as failed."""
+    # With inline indexing, another instance may be working on a recent upload
+    grace = timedelta(minutes=10) if settings.INGEST_INLINE else timedelta(0)
     async with AsyncSessionLocal() as session:
         await session.execute(
             update(Document)
-            .where(Document.status == "processing")
+            .where(
+                Document.status == "processing",
+                Document.created_at <= datetime.now(UTC) - grace,
+            )
             .values(
                 status="failed",
                 error_message="Indexing was interrupted. Delete this file and upload it again.",

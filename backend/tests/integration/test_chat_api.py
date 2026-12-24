@@ -109,7 +109,7 @@ class TestChatStream:
 
         # Mock the vector store and LLM client
         with (
-            patch("app.api.v1.endpoints.chat.ChromaVectorStore") as MockVS,
+            patch("app.api.v1.endpoints.chat.get_vector_store") as MockVS,
             patch("app.api.v1.endpoints.chat.get_llm_client") as MockLLMFactory,
         ):
             mock_vs_instance = MagicMock()
@@ -158,7 +158,7 @@ class TestChatStream:
     async def test_chat_stream_no_context(self, client: AsyncClient) -> None:
         """When no documents exist, returns 'I don't know' via SSE."""
         with (
-            patch("app.api.v1.endpoints.chat.ChromaVectorStore") as MockVS,
+            patch("app.api.v1.endpoints.chat.get_vector_store") as MockVS,
             patch("app.api.v1.endpoints.chat.get_llm_client") as MockLLMFactory,
         ):
             mock_vs_instance = MagicMock()
@@ -207,7 +207,7 @@ class TestChatStream:
     async def test_chat_stream_with_document_filter(self, client: AsyncClient) -> None:
         """Chat request with document_id passes filter to vector store."""
         with (
-            patch("app.api.v1.endpoints.chat.ChromaVectorStore") as MockVS,
+            patch("app.api.v1.endpoints.chat.get_vector_store") as MockVS,
             patch("app.api.v1.endpoints.chat.get_llm_client") as MockLLMFactory,
         ):
             mock_vs_instance = MagicMock()
@@ -235,7 +235,7 @@ class TestChatStream:
         ]
 
         with (
-            patch("app.api.v1.endpoints.chat.ChromaVectorStore") as MockVS,
+            patch("app.api.v1.endpoints.chat.get_vector_store") as MockVS,
             patch("app.api.v1.endpoints.chat.get_llm_client") as MockLLMFactory,
         ):
             mock_vs_instance = MagicMock()

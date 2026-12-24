@@ -27,7 +27,7 @@ from app.schemas.chat import ChatHistoryEntry, ChatRequest
 from app.services.document_store import chat_store
 from app.services.llm import describe_llm_error, get_llm_client
 from app.services.rag import RAGService
-from app.services.vector_store import ChromaVectorStore
+from app.services.vector_store import get_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +74,7 @@ async def _sse_event_generator(
     """
     try:
         llm_client = get_llm_client()
-        vector_store = await asyncio.to_thread(ChromaVectorStore)
+        vector_store = await asyncio.to_thread(get_vector_store)
         rag_service = RAGService(
             vector_store=vector_store,
             llm_client=llm_client,

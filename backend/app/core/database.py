@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import AsyncGenerator
 
 from sqlalchemy import event
@@ -67,6 +68,13 @@ def create_engine_instance():
                 "pool_recycle": 3600,
             }
         )
+        if "-pooler." in db_url:
+            # A transaction pooler shares connections, so statement names must be unique
+            engine_kwargs["connect_args"] = {
+                "statement_cache_size": 0,
+                "prepared_statement_cache_size": 0,
+                "prepared_statement_name_func": lambda: f"__asyncpg_{uuid.uuid4()}__",
+            }
 
     new_engine = create_async_engine(db_url, **engine_kwargs)
 

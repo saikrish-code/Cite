@@ -16,7 +16,6 @@ import {
 import { ApiError, DocumentItem, uploadDocument, deleteDocument } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 
-const MAX_UPLOAD_MB = 50;
 
 interface UploadingFile {
   id: string;
@@ -29,6 +28,7 @@ interface UploadingFile {
 
 interface DocumentSidebarProps {
   documents: DocumentItem[];
+  maxUploadMb: number;
   selectedDocId: string | null;
   onSelectDoc: (id: string | null) => void;
   onDocumentsChange: () => Promise<void> | void;
@@ -37,6 +37,7 @@ interface DocumentSidebarProps {
 
 export default function DocumentSidebar({
   documents,
+  maxUploadMb,
   selectedDocId,
   onSelectDoc,
   onDocumentsChange,
@@ -95,8 +96,8 @@ export default function DocumentSidebar({
         continue;
       }
 
-      if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
-        setErrorBanner(`"${file.name}" is larger than ${MAX_UPLOAD_MB} MB.`);
+      if (file.size > maxUploadMb * 1024 * 1024) {
+        setErrorBanner(`"${file.name}" is larger than ${maxUploadMb} MB.`);
         continue;
       }
 
@@ -264,7 +265,7 @@ export default function DocumentSidebar({
           <p className="text-xs font-medium text-slate-200 group-hover:text-indigo-300">
             Click to upload or drag & drop
           </p>
-          <p className="text-[11px] text-slate-400 mt-1">PDF, DOCX, or TXT (up to 50MB)</p>
+          <p className="text-[11px] text-slate-400 mt-1">PDF, DOCX, or TXT (up to {maxUploadMb} MB)</p>
         </div>
       </div>
 

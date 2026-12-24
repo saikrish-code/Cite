@@ -38,7 +38,7 @@ from app.schemas.api_document import (
 )
 from app.services.document_store import document_store
 from app.services.ingestion import IngestionService
-from app.services.vector_store import ChromaVectorStore
+from app.services.vector_store import get_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +139,7 @@ def _ingest_sync(
     chunks = IngestionService().ingest(file_bytes, filename)
     if not chunks:
         return []
-    return ChromaVectorStore().add_chunks(
+    return get_vector_store().add_chunks(
         chunks=chunks,
         document_id=document_id,
         user_id=user_id,
@@ -148,7 +148,7 @@ def _ingest_sync(
 
 def _delete_chunks_sync(document_id: str, user_id: str) -> int:
     """Delete a document's vector chunks. Blocking: run in a thread."""
-    return ChromaVectorStore().delete_by_document(
+    return get_vector_store().delete_by_document(
         document_id=document_id, user_id=user_id
     )
 
@@ -271,6 +271,17 @@ async def upload_document(
         user_id=current_user.id,
         document_id=document_id,
     )
+
+    if settings.INGEST_INLINE:
+        user_id = current_user.id
+        await _background_ingest(file_bytes, filename, document_id, user_id)
+        await db.refresh(doc_record)
+        return DocumentUploadResponse(
+            document_id=document_id,
+            filename=filename,
+            status=doc_record.status,
+            message=doc_record.error_message or "Document indexed",
+        )
 
     # Launch background ingestion with user isolation
     background_tasks.add_task(

@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -90,6 +91,13 @@ class Settings(BaseSettings):
     # Relational database: SQLite by default so local setup needs no server
     DATABASE_URL: str = "sqlite+aiosqlite:///./citerag.db"
 
+    # Where paper text is indexed: "chroma" (local disk) or "postgres" (pgvector)
+    VECTOR_STORE: Literal["chroma", "postgres"] = "chroma"
+
+    # Index during the upload request. Needed on hosts that pause a server once it
+    # has replied, because background work would never finish there.
+    INGEST_INLINE: bool = False
+
     # ChromaDB
     CHROMA_PERSIST_DIRECTORY: str = "./chroma_data"
     CHROMA_COLLECTION_NAME: str = "citerag_chunks"
@@ -161,6 +169,15 @@ class Settings(BaseSettings):
                 "JWT_SECRET_KEY must be set to a private random value in production. "
                 "Generate one with: openssl rand -hex 32"
             )
+        return self
+
+    @model_validator(mode="after")
+    def _require_postgres_for_pgvector(self) -> "Settings":
+        """Reject a Postgres vector store without a Postgres database."""
+        if self.VECTOR_STORE == "postgres" and not self.DATABASE_URL.startswith(
+            "postgres"
+        ):
+            raise ValueError("VECTOR_STORE=postgres needs a Postgres DATABASE_URL.")
         return self
 
     @property

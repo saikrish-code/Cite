@@ -16,7 +16,7 @@ from app.core.config import settings
 from app.schemas.document import VectorSearchResult
 from app.services.bm25 import BM25SearchService
 from app.services.reranker import BaseReranker, CrossEncoderReranker
-from app.services.vector_store import BaseVectorStore, ChromaVectorStore
+from app.services.vector_store import BaseVectorStore, get_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +107,7 @@ class HybridRetriever:
     - "hybrid_rerank": Hybrid RRF followed by Cross-Encoder neural reranking
 
     Args:
-        vector_store: Vector store instance. Defaults to ChromaVectorStore.
+        vector_store: Vector store instance. Defaults to the configured store.
         bm25_service: BM25 lexical search service. Defaults to BM25SearchService.
         reranker: Neural reranker instance. Defaults to CrossEncoderReranker.
         default_mode: Default retrieval strategy. Defaults to settings.RETRIEVAL_MODE.
@@ -128,7 +128,7 @@ class HybridRetriever:
         rrf_k: int | None = None,
         reranker_top_k: int | None = None,
     ) -> None:
-        self.vector_store = vector_store or ChromaVectorStore()
+        self.vector_store = vector_store or get_vector_store()
         self.bm25_service = bm25_service or BM25SearchService()
         self.reranker = reranker or CrossEncoderReranker()
         self.default_mode = default_mode or settings.RETRIEVAL_MODE

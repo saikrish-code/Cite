@@ -30,5 +30,6 @@ async def check_health() -> HealthResponse:
         version=settings.VERSION,
         llm_provider=settings.LLM_PROVIDER.strip().lower(),
         llm_ready=settings.llm_ready,
+        max_upload_mb=settings.MAX_UPLOAD_SIZE_MB,
         timestamp=datetime.now(UTC),
     )

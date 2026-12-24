@@ -163,6 +163,7 @@ export interface HealthStatus {
   status: string;
   llm_provider?: string;
   llm_ready?: boolean;
+  max_upload_mb?: number;
 }
 
 /** Fetch backend health, including whether an LLM is configured. */

@@ -295,6 +295,7 @@ function Workspace() {
           <div className="relative w-80 max-w-[85vw] h-full z-50">
             <DocumentSidebar
               documents={documents}
+              maxUploadMb={health?.max_upload_mb ?? 50}
               selectedDocId={selectedDocId}
               onSelectDoc={(id) => {
                 setSelectedDocId(id);
@@ -311,6 +312,7 @@ function Workspace() {
       <div className="hidden md:block w-80 lg:w-88 shrink-0 h-full">
         <DocumentSidebar
           documents={documents}
+          maxUploadMb={health?.max_upload_mb ?? 50}
           selectedDocId={selectedDocId}
           onSelectDoc={setSelectedDocId}
           onDocumentsChange={refreshDocuments}

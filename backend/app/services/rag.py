@@ -21,7 +21,7 @@ from app.schemas.document import VectorSearchResult
 from app.services.hybrid_retriever import HybridRetriever
 from app.services.intent import IntentCategory, IntentClassifier
 from app.services.llm import BaseLLMClient, describe_llm_error, get_llm_client
-from app.services.vector_store import BaseVectorStore, ChromaVectorStore
+from app.services.vector_store import BaseVectorStore, get_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ class RAGService:
     """End-to-end RAG answer service with citation enforcement and source grounding.
 
     Args:
-        vector_store: Vector store used for semantic similarity search. Defaults to ChromaVectorStore.
+        vector_store: Vector store used for semantic similarity search. Defaults to the configured store.
         llm_client: LLM client used for grounded answer synthesis. Defaults to get_llm_client().
         system_prompt: Custom system prompt instructions. Defaults to STRICT_RAG_SYSTEM_PROMPT.
         retriever: Multi-stage hybrid retriever. Defaults to HybridRetriever(vector_store=vector_store).
@@ -74,7 +74,7 @@ class RAGService:
         system_prompt: str = STRICT_RAG_SYSTEM_PROMPT,
         retriever: HybridRetriever | None = None,
     ) -> None:
-        self.vector_store = vector_store or ChromaVectorStore()
+        self.vector_store = vector_store or get_vector_store()
         self.llm_client = llm_client or get_llm_client()
         self.system_prompt = system_prompt
         self.retriever = retriever or HybridRetriever(vector_store=self.vector_store)
